@@ -15,7 +15,9 @@ from unittest.mock import patch, MagicMock, call
 
 import src.integrations.gemini_client as gclient
 from src.integrations.gemini_client import (
+    GeminiBillingError,
     GeminiRateLimiter,
+    is_billing_error,
     _is_thinking_model,
     get_rate_limiter,
     _DEFAULT_THINKING_MODEL_PREFIXES,
@@ -381,3 +383,117 @@ class TestGetRateLimiter:
         assert thinking._min_interval == pytest.approx(3.0), (
             f"Expected 3000ms from config, got {thinking._min_interval*1000:.0f}ms"
         )
+
+
+# ---------------------------------------------------------------------------
+# Billing (402) handling — split out from the 429 retry path
+# ---------------------------------------------------------------------------
+
+class TestIsBillingError:
+    """A 402 also reports RESOURCE_EXHAUSTED, so detection can't rely on status."""
+
+    def test_real_402_body(self):
+        err = (
+            "402 RESOURCE_EXHAUSTED. {'error': {'code': 402, 'message': 'Your "
+            "prepayment credits are depleted. Please go to AI Studio at "
+            "https://ai.studio/projects to manage your project and billing.', "
+            "'status': 'RESOURCE_EXHAUSTED'}}"
+        )
+        assert is_billing_error(err) is True
+
+    def test_httpx_payment_required(self):
+        assert is_billing_error('HTTP/1.1 402 Payment Required') is True
+
+    def test_wrapped_message_is_redetectable(self):
+        """The scheduler re-detects billing from the flattened error text."""
+        wrapped = (
+            "Gemini matching failed for 'Sr. PM' (billing_depleted): "
+            "Gemini billing credits depleted — skipping call (circuit breaker open)."
+        )
+        assert is_billing_error(wrapped) is True
+
+    def test_plain_429_is_not_billing(self):
+        assert is_billing_error("429 RESOURCE_EXHAUSTED: quota exceeded") is False
+
+    def test_bare_402_substring_is_not_billing(self):
+        """A 402 in a token count or request id must not trip billing handling."""
+        assert is_billing_error("429 rate limit: used 402 tokens") is False
+
+
+class TestBillingErrorPath:
+    def test_402_is_not_retried(self):
+        limiter = GeminiRateLimiter(min_interval=0.001, max_retries=2)
+        call_count = [0]
+
+        def fn():
+            call_count[0] += 1
+            raise Exception("402 RESOURCE_EXHAUSTED: prepayment credits are depleted")
+
+        with patch("time.sleep") as sleep:
+            with pytest.raises(GeminiBillingError, match="billing credits depleted"):
+                limiter.call_with_retry(fn)
+
+        assert call_count[0] == 1, "402 must fail on the first attempt"
+        sleep.assert_not_called(), "no backoff for a non-transient billing error"
+
+    def test_402_trips_both_breakers_with_billing_cooldown(self):
+        upstream = GeminiRateLimiter(min_interval=0.001, circuit_breaker_cooldown=60.0)
+        limiter = GeminiRateLimiter(
+            min_interval=0.001, max_retries=2, upstream=upstream, billing_cooldown=900.0
+        )
+
+        with pytest.raises(GeminiBillingError):
+            limiter.call_with_retry(
+                lambda: (_ for _ in ()).throw(Exception("402 Payment Required"))
+            )
+
+        assert limiter.circuit_open is True
+        assert upstream.circuit_open is True
+        assert limiter.circuit_reason == "billing"
+        assert upstream.circuit_reason == "billing"
+        # Billing cooldown is longer than the 429 cooldown it replaces
+        assert limiter._circuit_open_until - time.monotonic() > 120
+
+    def test_open_billing_breaker_raises_billing_error(self):
+        limiter = GeminiRateLimiter(min_interval=0.001)
+        limiter._trip_circuit_breaker(900.0, reason="billing")
+        fn = MagicMock(return_value="ok")
+
+        with pytest.raises(GeminiBillingError, match="credits depleted"):
+            limiter.call_with_retry(fn)
+
+        fn.assert_not_called()
+
+    def test_open_billing_upstream_raises_billing_error(self):
+        upstream = GeminiRateLimiter(min_interval=0.001)
+        upstream._trip_circuit_breaker(900.0, reason="billing")
+        limiter = GeminiRateLimiter(min_interval=0.001, upstream=upstream)
+
+        with pytest.raises(GeminiBillingError, match="credits depleted"):
+            limiter.call_with_retry(MagicMock(return_value="ok"))
+
+    def test_429_breaker_still_raises_plain_quota_error(self):
+        """Regression: the 429 path keeps its original message and is not billing."""
+        limiter = GeminiRateLimiter(min_interval=0.001, max_retries=0)
+
+        with patch("time.sleep"):
+            with pytest.raises(Exception) as exc:
+                limiter.call_with_retry(
+                    lambda: (_ for _ in ()).throw(Exception("429 Resource exhausted"))
+                )
+
+        assert not isinstance(exc.value, GeminiBillingError)
+        assert limiter.circuit_reason == "quota"
+        with pytest.raises(Exception, match="quota exhausted"):
+            limiter.call_with_retry(MagicMock())
+
+    def test_circuit_reason_is_none_when_closed(self):
+        limiter = GeminiRateLimiter(min_interval=0.001, billing_cooldown=0.05)
+        limiter._trip_circuit_breaker(0.05, reason="billing")
+        time.sleep(0.06)
+        assert limiter.circuit_open is False
+        assert limiter.circuit_reason is None
+
+    def test_billing_cooldown_defaults_above_quota_cooldown(self):
+        limiter = GeminiRateLimiter(min_interval=0.001, circuit_breaker_cooldown=120.0)
+        assert limiter._billing_cooldown >= 900.0

@@ -261,7 +261,10 @@ gemini:
     # These have lower RPM limits due to higher token usage per call
     thinking_min_interval_ms: 2000   # Milliseconds between calls (~30 RPM, conservative)
     max_retries: 2                   # Retries on 429 before tripping circuit breaker
-    circuit_breaker_cooldown_s: 120  # Seconds to skip calls after quota exhaustion
+    circuit_breaker_cooldown_s: 120  # Seconds to skip calls after 429 quota exhaustion
+    # HTTP 402 (prepay credits depleted) is never retried — it only clears when
+    # the account is topped up, so the breaker stays open much longer than for 429s.
+    billing_cooldown_s: 900          # Seconds to skip calls after a 402 billing rejection
 
   # Domain Extraction & Summarization (during job import)
   extractor:

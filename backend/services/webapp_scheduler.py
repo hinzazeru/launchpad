@@ -261,7 +261,11 @@ class WebAppScheduler:
             if search_result.get('success'):
                 await self._send_notification(schedule, search_result)
             else:
-                await self._send_failure_notification(schedule, search_result.get('error', 'Unknown error'))
+                from src.integrations.gemini_client import is_billing_error
+                pipeline_error = search_result.get('error', 'Unknown error')
+                await self._send_failure_notification(
+                    schedule, pipeline_error, billing=is_billing_error(str(pipeline_error))
+                )
             
             result = search_result
             result['success'] = True
@@ -279,9 +283,19 @@ class WebAppScheduler:
                     schedule.last_run_status = 'error'
                     db.commit()
 
-                    # Check if retry is warranted
+                    # Check if retry is warranted. A billing (402) failure is
+                    # not transient — credits only return when someone tops the
+                    # account up, so retrying just burns runs and re-alerts.
+                    from src.integrations.gemini_client import is_billing_error
+                    billing_failure = is_billing_error(str(e))
+                    if billing_failure:
+                        logger.error(
+                            f"Gemini billing credits depleted — skipping retries for "
+                            f"'{schedule.name}'. Add credits and re-run manually."
+                        )
+
                     max_retries = schedule.max_retries or 0
-                    if max_retries > 0:
+                    if max_retries > 0 and not billing_failure:
                         import time as time_module
                         recent_failures = db.query(SearchPerformance).filter(
                             SearchPerformance.schedule_id == schedule_id,
@@ -303,7 +317,9 @@ class WebAppScheduler:
                             logger.info(f"Scheduled retry for '{schedule.name}' at {retry_time} (attempt {recent_failures + 1}/{max_retries})")
 
                     # Send failure notification
-                    await self._send_failure_notification(schedule, str(e))
+                    await self._send_failure_notification(
+                        schedule, str(e), billing=billing_failure
+                    )
             except Exception:
                 db.rollback()
         finally:
@@ -800,13 +816,16 @@ class WebAppScheduler:
     async def _send_failure_notification(
         self,
         schedule: ScheduledSearch,
-        error_message: str
+        error_message: str,
+        billing: bool = False
     ) -> None:
         """Send Telegram notification when a scheduled search fails.
 
         Args:
             schedule: The schedule that failed
             error_message: Error description
+            billing: True if Gemini rejected the calls for billing (402), in
+                which case no retry is scheduled and the operator must top up.
         """
         try:
             from src.config import get_config
@@ -815,13 +834,33 @@ class WebAppScheduler:
             if not telegram_configured(config):
                 return
 
-            message = "\n".join([
-                f"❌ Scheduled Search Failed: \"{schedule.name}\"",
-                "",
-                f"Error: {error_message[:500]}",
-                "",
-                f"Retries configured: {schedule.max_retries or 0}",
-            ])
+            # Messages go out as HTML — raw API error text can contain & or <,
+            # which Telegram rejects outright, losing the alert entirely.
+            import html
+            safe_name = html.escape(schedule.name or "")
+            safe_error = html.escape(error_message or "")
+
+            if billing:
+                from src.integrations.gemini_client import BILLING_FIX_HINT
+                message = "\n".join([
+                    f"💳 Scheduled Search Failed: \"{safe_name}\"",
+                    "",
+                    "Gemini billing credits are depleted (HTTP 402).",
+                    BILLING_FIX_HINT,
+                    "",
+                    "No retry scheduled — this will not recover on its own.",
+                    "Re-run the search once credits are added.",
+                    "",
+                    f"Error: {safe_error[:300]}",
+                ])
+            else:
+                message = "\n".join([
+                    f"❌ Scheduled Search Failed: \"{safe_name}\"",
+                    "",
+                    f"Error: {safe_error[:500]}",
+                    "",
+                    f"Retries configured: {schedule.max_retries or 0}",
+                ])
 
             await send_telegram_message(
                 message,

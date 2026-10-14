@@ -17,7 +17,11 @@ from google import genai
 from google.genai import types
 
 from src.config import get_config
-from src.integrations.gemini_client import clean_json_text, get_rate_limiter
+from src.integrations.gemini_client import (
+    GeminiBillingError,
+    clean_json_text,
+    get_rate_limiter,
+)
 from src.matching.requirements import (
     StructuredRequirements,
     GeminiMatchResult,
@@ -311,6 +315,10 @@ class GeminiMatcher:
             if result:
                 return result
 
+        except GeminiBillingError:
+            # Billing failures must not be flattened into "no result" — the
+            # caller needs the real reason to put it in the operator's alert.
+            raise
         except Exception as e:
             logger.error(f"GeminiMatcher error for {job_title}: {e}")
 

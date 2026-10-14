@@ -208,6 +208,45 @@ from src.config import get_config
 logger = logging.getLogger(__name__)
 
 
+BILLING_FIX_HINT = (
+    "Add credits at https://ai.studio/projects to resume Gemini calls."
+)
+
+# Markers that identify an HTTP 402 billing rejection.  Gemini returns 402 with
+# status RESOURCE_EXHAUSTED when prepay credits run out, so the status string
+# alone is ambiguous with a 429 quota error — only the 402 code and the billing
+# message distinguish them.  Matched against the lowercased error text; a bare
+# "402" is deliberately NOT a marker, since it also appears in token counts and
+# request ids.
+_BILLING_ERROR_MARKERS = (
+    "402 resource_exhausted",
+    "402 payment required",
+    "'code': 402",
+    '"code": 402',
+    "credits are depleted",
+    "prepayment credits",
+    # Our own wrapped messages, so downstream callers (schedulers, alerts) can
+    # re-detect a billing failure from the flattened error text.
+    "billing credits depleted",
+)
+
+
+def is_billing_error(error_str: str) -> bool:
+    """Return True if the error is a billing rejection (402), not a rate limit."""
+    lowered = error_str.lower()
+    return any(marker in lowered for marker in _BILLING_ERROR_MARKERS)
+
+
+class GeminiBillingError(RuntimeError):
+    """Raised when Gemini rejects a call for billing reasons (HTTP 402).
+
+    Distinct from a 429 rate limit: depleted prepay credits do not recover on
+    their own, so retrying with backoff is wasted work and the operator has to
+    top up the account.  Callers should surface this rather than treat it as a
+    transient failure.
+    """
+
+
 class GeminiRateLimiter:
     """Thread-safe rate limiter for Gemini API calls.
 
@@ -215,6 +254,11 @@ class GeminiRateLimiter:
     backoff on 429 errors. Includes a circuit breaker that stops retrying
     for a cooldown period after repeated 429s, so batch operations fail
     fast instead of blocking the worker for minutes.
+
+    HTTP 402 (depleted prepay credits) is handled separately from 429: it is
+    never retried, trips the breaker for the longer ``billing_cooldown``, and
+    raises :class:`GeminiBillingError` so callers can report it as a billing
+    problem instead of transient backpressure.
 
     Two-tier rate limiting is supported via the ``upstream`` parameter.
     Per-model limiters should pass the shared API-key-level limiter as
@@ -234,6 +278,7 @@ class GeminiRateLimiter:
         max_retries: int = 2,
         circuit_breaker_cooldown: float = 120.0,
         upstream: Optional["GeminiRateLimiter"] = None,
+        billing_cooldown: Optional[float] = None,
     ):
         self._min_interval = min_interval
         self._max_retries = max_retries
@@ -242,13 +287,28 @@ class GeminiRateLimiter:
         # Circuit breaker: skip calls entirely after repeated 429s
         self._circuit_open_until = 0.0
         self._circuit_breaker_cooldown = circuit_breaker_cooldown
+        # Billing (402) keeps the breaker open longer — credits only come back
+        # when someone tops the account up, so a 2-minute cooldown just means
+        # every later run burns another round of doomed calls.
+        self._billing_cooldown = (
+            max(circuit_breaker_cooldown, 900.0)
+            if billing_cooldown is None
+            else billing_cooldown
+        )
+        # Why the breaker is open: "quota" (429) or "billing" (402)
+        self._circuit_reason: Optional[str] = None
         # Shared key-level gate (None for the key limiter itself)
         self._upstream = upstream
 
     @property
     def circuit_open(self) -> bool:
-        """Check if circuit breaker is tripped (quota exhausted)."""
+        """Check if circuit breaker is tripped (quota or billing)."""
         return time.monotonic() < self._circuit_open_until
+
+    @property
+    def circuit_reason(self) -> Optional[str]:
+        """Why the breaker is currently open: "quota", "billing", or None."""
+        return self._circuit_reason if self.circuit_open else None
 
     def _acquire_slot(self) -> None:
         """Claim one rate-limit slot (thread-safe).
@@ -274,9 +334,33 @@ class GeminiRateLimiter:
             self._upstream._acquire_slot()
         self._acquire_slot()
 
-    def _trip_circuit_breaker(self) -> None:
-        """Open this limiter's circuit breaker for the full cooldown period."""
-        self._circuit_open_until = time.monotonic() + self._circuit_breaker_cooldown
+    def _trip_circuit_breaker(
+        self,
+        cooldown: Optional[float] = None,
+        reason: str = "quota",
+    ) -> None:
+        """Open this limiter's circuit breaker.
+
+        Args:
+            cooldown: Seconds to stay open; defaults to the configured cooldown.
+            reason: "quota" for 429 backpressure, "billing" for a 402 top-up.
+        """
+        self._circuit_open_until = time.monotonic() + (
+            self._circuit_breaker_cooldown if cooldown is None else cooldown
+        )
+        self._circuit_reason = reason
+
+    def _circuit_open_error(self, shared: bool) -> Exception:
+        """Build the error for a call skipped because the breaker is open."""
+        scope = "shared circuit breaker open" if shared else "circuit breaker open"
+        if self._circuit_reason == "billing":
+            return GeminiBillingError(
+                f"Gemini billing credits depleted — skipping call "
+                f"({scope}). {BILLING_FIX_HINT}"
+            )
+        if shared:
+            return Exception("Gemini API key quota exhausted (shared circuit breaker open)")
+        return Exception("Gemini rate limit circuit breaker open — skipping call (quota exhausted)")
 
     def call_with_retry(self, fn, *args, **kwargs):
         """Call fn with rate limiting and retry on 429 errors.
@@ -295,12 +379,14 @@ class GeminiRateLimiter:
             The result of fn()
 
         Raises:
+            GeminiBillingError: If the call was rejected for billing (402), or
+                the breaker is already open for that reason — never retried.
             The last exception if all retries are exhausted or circuit is open
         """
         if self.circuit_open:
-            raise Exception("Gemini rate limit circuit breaker open — skipping call (quota exhausted)")
+            raise self._circuit_open_error(shared=False)
         if self._upstream is not None and self._upstream.circuit_open:
-            raise Exception("Gemini API key quota exhausted (shared circuit breaker open)")
+            raise self._upstream._circuit_open_error(shared=True)
 
         last_error = None
         for attempt in range(self._max_retries + 1):
@@ -309,6 +395,22 @@ class GeminiRateLimiter:
                 return fn(*args, **kwargs)
             except Exception as e:
                 error_str = str(e)
+                if is_billing_error(error_str):
+                    # 402: credits are gone and will not return on their own,
+                    # so retrying/backing off only delays the real alert.
+                    self._trip_circuit_breaker(self._billing_cooldown, reason="billing")
+                    if self._upstream is not None:
+                        self._upstream._trip_circuit_breaker(
+                            self._billing_cooldown, reason="billing"
+                        )
+                    logger.error(
+                        f"Gemini billing credits depleted (HTTP 402) — not retrying. "
+                        f"Circuit breaker open for {self._billing_cooldown}s. "
+                        f"{BILLING_FIX_HINT}"
+                    )
+                    raise GeminiBillingError(
+                        f"Gemini billing credits depleted: {error_str}"
+                    ) from e
                 if '429' in error_str or 'Resource exhausted' in error_str or 'RESOURCE_EXHAUSTED' in error_str:
                     last_error = e
                     if attempt < self._max_retries:
@@ -398,13 +500,16 @@ def _get_shared_key_limiter() -> GeminiRateLimiter:
                 min_interval_ms = config.get("gemini.rate_limit.global_min_interval_ms", 400)
                 max_retries = config.get("gemini.rate_limit.max_retries", 2)
                 cooldown = config.get("gemini.rate_limit.circuit_breaker_cooldown_s", 120.0)
+                billing_cooldown = config.get("gemini.rate_limit.billing_cooldown_s", 900.0)
             except Exception:
                 min_interval_ms, max_retries, cooldown = 400, 2, 120.0
+                billing_cooldown = 900.0
             _shared_key_limiter = GeminiRateLimiter(
                 min_interval=min_interval_ms / 1000.0,
                 max_retries=int(max_retries),
                 circuit_breaker_cooldown=float(cooldown),
                 upstream=None,  # The key limiter is the root — no further upstream
+                billing_cooldown=float(billing_cooldown),
             )
             logger.debug(
                 f"Gemini shared key limiter: global_min_interval={min_interval_ms}ms, "
@@ -449,12 +554,14 @@ def _build_rate_limiter(model_name: str) -> GeminiRateLimiter:
 
         max_retries = config.get("gemini.rate_limit.max_retries", 2)
         cooldown = config.get("gemini.rate_limit.circuit_breaker_cooldown_s", 120.0)
+        billing_cooldown = config.get("gemini.rate_limit.billing_cooldown_s", 900.0)
         model_type = "thinking" if is_thinking else "flash"
         limiter = GeminiRateLimiter(
             min_interval=min_interval_ms / 1000.0,
             max_retries=int(max_retries),
             circuit_breaker_cooldown=float(cooldown),
             upstream=_get_shared_key_limiter(),
+            billing_cooldown=float(billing_cooldown),
         )
         logger.debug(
             f"Gemini rate limiter ({model_type}, {model_name}): "

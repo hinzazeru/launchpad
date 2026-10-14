@@ -195,6 +195,10 @@ class JobMatcher:
         """
         error_str = str(error).lower()
 
+        # Billing first: a 402 also says RESOURCE_EXHAUSTED/"quota", so the
+        # rate_limit check below would otherwise claim it is backpressure.
+        if "billing" in error_str or "credits are depleted" in error_str:
+            return "billing_depleted"
         if "rate limit" in error_str or "quota" in error_str or "429" in error_str:
             return "rate_limit"
         if "timeout" in error_str or "timed out" in error_str:
