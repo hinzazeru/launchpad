@@ -32,6 +32,7 @@ sys.path.insert(0, str(project_root))
 
 from backend.routers import jobs, resumes, analysis, search, bullets, analytics, domains, scheduler, admin
 from backend.routers import auth as auth_router
+from backend.routers import calibration as calibration_router
 from backend import auth
 from src.database.db import init_db
 from backend.services.webapp_scheduler import init_scheduler, shutdown_scheduler
@@ -105,6 +106,7 @@ app.include_router(domains.router, prefix="/api/domains", tags=["domains"])
 app.include_router(scheduler.router, prefix="/api/scheduler", tags=["scheduler"])
 app.include_router(admin.router, prefix="/api/admin", tags=["admin"])
 app.include_router(auth_router.router, prefix="/api/auth", tags=["auth"])
+app.include_router(calibration_router.router, prefix="/api/calibration", tags=["calibration"])
 
 
 # ============================================================================

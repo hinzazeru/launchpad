@@ -81,6 +81,28 @@ export interface JobListResponse {
   filtered: number;
 }
 
+export type CalibrationLabel = 'strong_apply' | 'apply' | 'maybe' | 'skip';
+
+/** A job to rate. Deliberately carries no match score: see backend/routers/calibration.py. */
+export interface CalibrationItem {
+  job_id: number;
+  title: string;
+  company: string;
+  location?: string | null;
+  salary?: string | null;
+  url?: string | null;
+  summary?: string | null;
+  posting_date?: string | null;
+  label?: CalibrationLabel | null;
+  note?: string | null;
+}
+
+export interface CalibrationItems {
+  items: CalibrationItem[];
+  total: number;
+  rated: number;
+}
+
 export interface ResumeMetadata {
   filename: string;
   name: string;
@@ -786,6 +808,7 @@ class ApiClient {
       throw new Error(error.detail || `HTTP ${response.status}`);
     }
 
+    if (response.status === 204) return undefined as T;  // No Content has no body to parse
     return response.json();
   }
 
@@ -834,6 +857,30 @@ class ApiClient {
 
   async getJobStats(): Promise<JobStats> {
     return this.fetch<JobStats>('/jobs/stats/summary');
+  }
+
+  // Calibration endpoints (ratings for the matching rubric)
+
+  async getCalibrationItems(): Promise<CalibrationItems> {
+    return this.fetch<CalibrationItems>('/calibration/items');
+  }
+
+  async createCalibrationSample(size = 60, days = 180): Promise<{ counts: Record<string, number>; total: number }> {
+    return this.fetch('/calibration/sample', {
+      method: 'POST',
+      body: JSON.stringify({ size, days }),
+    });
+  }
+
+  async setCalibrationLabel(jobId: number, label: CalibrationLabel, note?: string | null): Promise<void> {
+    await this.fetch(`/calibration/labels/${jobId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ label, note: note || null }),
+    });
+  }
+
+  async clearCalibrationLabel(jobId: number): Promise<void> {
+    await this.fetch(`/calibration/labels/${jobId}`, { method: 'DELETE' });
   }
 
   // Resumes endpoints
@@ -1363,6 +1410,42 @@ export function useUpdateJobStatus() {
     onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['jobs'] });
     },
+  });
+}
+
+export function useCalibrationItems() {
+  return useQuery({
+    queryKey: ['calibration'],
+    queryFn: () => api.getCalibrationItems(),
+    staleTime: 0,
+  });
+}
+
+export function useCreateCalibrationSample() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.createCalibrationSample(),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['calibration'] }),
+  });
+}
+
+export function useSetCalibrationLabel() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ jobId, label, note }: { jobId: number; label: CalibrationLabel | null; note?: string | null }) =>
+      label ? api.setCalibrationLabel(jobId, label, note) : api.clearCalibrationLabel(jobId),
+    onMutate: async ({ jobId, label, note }) => {
+      // Optimistic, so rating with the keyboard never waits on the network.
+      await queryClient.cancelQueries({ queryKey: ['calibration'] });
+      queryClient.setQueryData<CalibrationItems>(['calibration'], (old) => {
+        if (!old) return old;
+        const items = old.items.map((i) =>
+          i.job_id === jobId ? { ...i, label, note: label ? note ?? i.note : null } : i
+        );
+        return { ...old, items, rated: items.filter((i) => i.label).length };
+      });
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['calibration'] }),
   });
 }
 

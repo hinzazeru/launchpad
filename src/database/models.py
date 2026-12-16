@@ -446,3 +446,60 @@ class ScoreCanaryRun(Base):
         return (f"<ScoreCanaryRun(job={self.job_id}, score={self.score}, "
                 f"delta={self.delta}, model='{self.model_name}')>")
 
+
+# Labels the user gives jobs, the ground truth the matching rubric is calibrated
+# against (tasks/tasks-matching-rubric.md, Phase A). Before this there was none:
+# 1 hearted and 0 ignored matches, so an August prompt A/B could only compare one
+# score with another, never with what the user actually wanted.
+MATCH_LABELS = ("strong_apply", "apply", "maybe", "skip")
+
+
+class MatchLabel(Base):
+    """The user's rating of a job: would they actually apply?
+
+    Keyed by job, not by MatchResult: re-matching writes new MatchResult rows,
+    and the rating must outlive any one score. Kept apart from
+    MatchResult.user_status (heart/ignore), which drives list filters and means
+    "show me this / hide this", not "how good a fit is this".
+    """
+
+    __tablename__ = "match_labels"
+
+    id = Column(Integer, primary_key=True, index=True)
+    job_id = Column(Integer, ForeignKey("job_postings.id"), nullable=False, unique=True, index=True)
+    label = Column(String(20), nullable=False)  # one of MATCH_LABELS
+    note = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc),
+                        onupdate=lambda: datetime.now(timezone.utc))
+
+    job_posting = relationship("JobPosting")
+
+    def __repr__(self):
+        return f"<MatchLabel(job={self.job_id}, label='{self.label}')>"
+
+
+class CalibrationSample(Base):
+    """One job in the frozen calibration sample.
+
+    Drawn once, stratified by score band, so the set doesn't shift while the
+    user works through it. `score_at_selection` freezes the score the job had
+    when drawn: the baseline the current scorer is measured on, unaffected by
+    later re-matches.
+    """
+
+    __tablename__ = "calibration_samples"
+
+    id = Column(Integer, primary_key=True, index=True)
+    job_id = Column(Integer, ForeignKey("job_postings.id"), nullable=False, unique=True, index=True)
+    stratum = Column(String(20), nullable=False)  # high | mid | low
+    score_at_selection = Column(Float, nullable=False)
+    position = Column(Integer, nullable=False)  # stable presentation order
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    job_posting = relationship("JobPosting")
+
+    def __repr__(self):
+        return (f"<CalibrationSample(job={self.job_id}, stratum='{self.stratum}', "
+                f"score={self.score_at_selection})>")
+

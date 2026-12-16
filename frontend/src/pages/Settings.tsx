@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { motion } from 'framer-motion';
-import { Settings as SettingsIcon, Tags, Save, Loader2, AlertCircle, CheckCircle } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Settings as SettingsIcon, Tags, Save, Loader2, AlertCircle, CheckCircle, Target } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { DomainSelector } from '@/components/DomainSelector';
@@ -71,6 +72,24 @@ export function Settings() {
           Configure your preferences to improve job matching
         </motion.p>
       </div>
+
+      {/* Calibration: the user's ratings that the matching rubric is judged by */}
+      <Card className="border-border/50">
+        <CardHeader className="flex flex-row items-center justify-between gap-4 space-y-0">
+          <div className="space-y-1.5">
+            <CardTitle className="flex items-center gap-2">
+              <Target className="w-5 h-5 text-primary" />
+              Calibrate matching
+            </CardTitle>
+            <CardDescription>
+              Rate a sample of matched jobs, with scores hidden, so match scoring can be tuned to what you'd actually apply for.
+            </CardDescription>
+          </div>
+          <Button asChild variant="outline" className="shrink-0">
+            <Link to="/calibrate">Start rating</Link>
+          </Button>
+        </CardHeader>
+      </Card>
 
       {/* Error State */}
       {error && (
