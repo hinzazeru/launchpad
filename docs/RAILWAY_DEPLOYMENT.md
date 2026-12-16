@@ -33,22 +33,31 @@ All secrets are configured as Railway env vars. The app's `src/config.py` checks
 |----------|-------------|
 | `DATABASE_URL` | PostgreSQL connection (auto-referenced from Postgres service) |
 | `BRIGHTDATA_API_KEY` | Bright Data LinkedIn Jobs API key |
-| `BRIGHTDATA_API_KEY` | Bright Data API key |
 | `GEMINI_API_KEY` | Google Gemini AI API key |
 | `GEMINI_ENABLED` | `true` |
 | `MATCHING_ENGINE` | `gemini` (matching is Gemini-only; this var is no longer required) |
 | `TELEGRAM_BOT_TOKEN` | Telegram bot token |
 | `TELEGRAM_ALLOWED_USER_ID` | Authorized Telegram user ID |
+| `TELEGRAM_CHAT_ID` | Chat that receives notifications (your user ID for a private chat) |
 | `TELEGRAM_ENABLED` | `true` |
 | `SHEETS_ENABLED` | `false` (OAuth tokens not available on Railway) |
 | `JOB_PROVIDER` | `auto` |
-| `SCHEDULING_ENABLED` | `false` |
+| `SCHEDULING_ENABLED` | `false` — legacy Telegram-JobQueue scheduler only. The web-app scheduler (scheduled searches, score canary, weekly digest) ignores it and is controlled per schedule by `ScheduledSearch.enabled` |
+| `ADMIN_TOKEN` | Bearer token for `/api/admin/*`; unset means every admin call gets 401 |
 | `PRODUCTION` | `true` |
 
 ### Adding New Variables
 
 ```bash
 railway variable set KEY=value --service launchpad
+```
+
+For secrets, pipe the value in with `--stdin` so it never lands in shell history or a
+command line. In the dashboard, edit the existing variable's row rather than pasting into
+the "New Variable" field, which turns a pasted value into the variable's *name*:
+
+```bash
+pbpaste | tr -d '\n' | railway variable set GEMINI_API_KEY --stdin --service launchpad
 ```
 
 To add a new env var override, also add it to `ENV_OVERRIDES` in `src/config.py`.
