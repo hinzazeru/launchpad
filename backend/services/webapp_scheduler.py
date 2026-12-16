@@ -206,13 +206,18 @@ class WebAppScheduler:
         # Update next_run_at in database
         self._update_next_run(schedule.id)
     
-    async def execute_scheduled_search(self, schedule_id: int) -> Dict[str, Any]:
+    async def execute_scheduled_search(
+        self, schedule_id: int, search_id: Optional[str] = None
+    ) -> Dict[str, Any]:
         """Execute a scheduled search.
         
         Runs the full search pipeline and records metrics with trigger_source='scheduled'.
         
         Args:
             schedule_id: ID of the schedule to execute
+            search_id: ID to record the run under. Run-now passes the one it
+                returned to the caller; cron and retry runs omit it and get a
+                fresh one.
             
         Returns:
             Dict with search results or error info
@@ -246,7 +251,8 @@ class WebAppScheduler:
             # Execute the search pipeline
             search_result = await self._run_search_pipeline(
                 db=db,
-                schedule=schedule
+                schedule=schedule,
+                search_id=search_id,
             )
             
             # Update schedule status and rematch tracking
@@ -333,7 +339,8 @@ class WebAppScheduler:
     async def _run_search_pipeline(
         self,
         db: Session,
-        schedule: ScheduledSearch
+        schedule: ScheduledSearch,
+        search_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Run the job search pipeline for a scheduled search.
         
@@ -363,7 +370,7 @@ class WebAppScheduler:
         
         start_time = time_module.perf_counter()
         config = get_config()
-        perf_logger = PerformanceLogger()
+        perf_logger = PerformanceLogger(search_id=search_id)
         
         PROJECT_ROOT = Path(__file__).parent.parent.parent
         RESUME_LIBRARY_DIR = PROJECT_ROOT / "data" / "resumes"
@@ -1294,7 +1301,7 @@ class WebAppScheduler:
         search_id = str(uuid.uuid4())
         
         logger.info(f"Triggering immediate run for schedule {schedule_id}")
-        result = await self.execute_scheduled_search(schedule_id)
+        result = await self.execute_scheduled_search(schedule_id, search_id=search_id)
         result['search_id'] = search_id
         
         return result

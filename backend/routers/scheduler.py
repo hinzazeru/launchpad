@@ -254,8 +254,10 @@ async def toggle_schedule(request: Request, schedule_id: int, db: Session = Depe
 async def run_schedule_now(request: Request, schedule_id: int, background_tasks: BackgroundTasks, db: Session = Depends(get_db)):
     """Trigger an immediate run of a schedule.
 
-    The search runs in the background and returns immediately with a search ID
-    that can be used to track progress.
+    The search runs in the background and returns immediately with the search
+    ID the run is recorded under. Track it via
+    /api/scheduler/schedules/{id}/history; scheduled runs create no SearchJob
+    row, so /api/search/jobs/{id}/status will not find it.
     """
     schedule = db.query(ScheduledSearch).filter(
         ScheduledSearch.id == schedule_id
@@ -279,7 +281,7 @@ async def run_schedule_now(request: Request, schedule_id: int, background_tasks:
     # Run in background
     async def run_search():
         try:
-            await scheduler.execute_scheduled_search(schedule_id)
+            await scheduler.execute_scheduled_search(schedule_id, search_id=search_id)
         except Exception as e:
             logger.error(f"Background search failed: {e}", exc_info=True)
 
