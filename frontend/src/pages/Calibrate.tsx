@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, ExternalLink, Loader2, Target, CheckCircle } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink, Loader2, MapPin, Target, CheckCircle } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
@@ -7,6 +7,7 @@ import { useToastActions } from '@/components/ui/toast';
 import { cn } from '@/lib/utils';
 import {
   type CalibrationLabel,
+  type LocationFit,
   useCalibrationItems,
   useCreateCalibrationSample,
   useSetCalibrationLabel,
@@ -17,6 +18,10 @@ import {
  * hidden. The ratings are the ground truth for the matching rubric
  * (tasks/tasks-matching-rubric.md, Phase A); showing the score would anchor
  * them to it.
+ *
+ * The role and its location are rated separately: the rubric scores location
+ * in code and the role with the model, so one combined "skip" for a great role
+ * in the wrong city would blame the wrong part.
  */
 
 const LABELS: { value: CalibrationLabel; text: string; hint: string; key: string; tone: string }[] = [
@@ -24,6 +29,11 @@ const LABELS: { value: CalibrationLabel; text: string; hint: string; key: string
   { value: 'apply', text: 'Apply', hint: 'Worth applying', key: '2', tone: 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-sky-400' },
   { value: 'maybe', text: 'Maybe', hint: 'Only if little else', key: '3', tone: 'border-amber-500 bg-amber-500/15 text-amber-600 dark:text-amber-400' },
   { value: 'skip', text: 'Skip', hint: 'Not for me', key: '4', tone: 'border-rose-500 bg-rose-500/15 text-rose-600 dark:text-rose-400' },
+];
+
+const LOCATIONS: { value: LocationFit; text: string; key: string; tone: string }[] = [
+  { value: 'ok', text: 'Location OK', key: 'o', tone: 'border-emerald-500 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' },
+  { value: 'not_ok', text: 'Location not OK', key: 'x', tone: 'border-rose-500 bg-rose-500/15 text-rose-600 dark:text-rose-400' },
 ];
 
 export function Calibrate() {
@@ -49,6 +59,12 @@ export function Calibrate() {
   const setNote = (value: string) =>
     current && setDraftNotes((d) => ({ ...d, [current.job_id]: value }));
 
+  // Location answer chosen before the role is rated is held per job until the
+  // rating saves it. On an already-rated job it saves straight away.
+  const [draftLocations, setDraftLocations] = useState<Record<number, LocationFit | null>>({});
+  const draftLocation = current ? draftLocations[current.job_id] : undefined;
+  const locationFit = draftLocation !== undefined ? draftLocation : current?.location_fit ?? null;
+
   const nextUnrated = useCallback(
     (from: number) => {
       for (let step = 1; step <= items.length; step++) {
@@ -64,25 +80,42 @@ export function Calibrate() {
     (label: CalibrationLabel) => {
       if (!current || index === null) return;
       setLabel.mutate(
-        { jobId: current.job_id, label, note },
+        { jobId: current.job_id, label, note, locationFit: draftLocation },
         { onError: (e) => toast.error('Not saved', e instanceof Error ? e.message : 'Rating failed') }
       );
       setIndex(nextUnrated(index));
     },
-    [current, index, note, nextUnrated, setLabel, toast]
+    [current, index, note, draftLocation, nextUnrated, setLabel, toast]
+  );
+
+  const chooseLocation = useCallback(
+    (fit: LocationFit) => {
+      if (!current) return;
+      const next = locationFit === fit ? null : fit;  // pressing it again clears
+      setDraftLocations((d) => ({ ...d, [current.job_id]: next }));
+      if (current.label) {
+        setLabel.mutate(
+          { jobId: current.job_id, label: current.label, note, locationFit: next },
+          { onError: (e) => toast.error('Not saved', e instanceof Error ? e.message : 'Location failed') }
+        );
+      }
+    },
+    [current, locationFit, note, setLabel, toast]
   );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLTextAreaElement || e.metaKey || e.ctrlKey || e.altKey) return;
       const choice = LABELS.find((l) => l.key === e.key);
+      const place = LOCATIONS.find((l) => l.key === e.key.toLowerCase());
       if (choice) rate(choice.value);
+      else if (place) chooseLocation(place.value);
       else if (e.key === 'ArrowLeft' && index !== null) setIndex(Math.max(0, index - 1));
       else if (e.key === 'ArrowRight' && index !== null) setIndex(Math.min(items.length - 1, index + 1));
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [rate, index, items.length]);
+  }, [rate, chooseLocation, index, items.length]);
 
   const header = (
     <div className="space-y-1">
@@ -90,8 +123,9 @@ export function Calibrate() {
         <Target className="h-7 w-7" /> Calibrate matching
       </h1>
       <p className="text-muted-foreground">
-        Rate each job on whether you&apos;d actually apply. Scores are hidden on purpose, so your
-        ratings stay independent of them. These ratings decide whether the new matching rubric ships.
+        Rate each role as if its location suited you, then say separately whether the location
+        does. Scores are hidden on purpose, so your ratings stay independent of them. These
+        ratings decide whether the new matching rubric ships.
       </p>
     </div>
   );
@@ -179,7 +213,29 @@ export function Calibrate() {
               </a>
             )}
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="space-y-2">
+              <p className="text-sm font-medium flex items-center gap-1.5">
+                <MapPin className="h-4 w-4" /> Does the location work for you?
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                {LOCATIONS.map((l) => (
+                  <button
+                    key={l.value}
+                    onClick={() => chooseLocation(l.value)}
+                    className={cn(
+                      'rounded-lg border px-3 py-2 text-left text-sm font-medium transition-colors',
+                      locationFit === l.value ? l.tone : 'border-border hover:bg-muted'
+                    )}
+                  >
+                    <span className="mr-1.5 hidden sm:inline text-xs text-muted-foreground uppercase">{l.key}</span>
+                    {l.text}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <p className="text-sm font-medium">How good is the role, if the location worked?</p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 !mt-2">
               {LABELS.map((l) => (
                 <button
                   key={l.value}
@@ -213,7 +269,10 @@ export function Calibrate() {
               </Button>
               {current.label && (
                 <Button variant="ghost" size="sm"
-                        onClick={() => setLabel.mutate({ jobId: current.job_id, label: null })}>
+                        onClick={() => {
+                          setDraftLocations((d) => ({ ...d, [current.job_id]: null }));
+                          setLabel.mutate({ jobId: current.job_id, label: null });
+                        }}>
                   Clear rating
                 </Button>
               )}
@@ -223,7 +282,7 @@ export function Calibrate() {
               </Button>
             </div>
             <p className="hidden sm:block text-xs text-muted-foreground">
-              Keys: 1–4 to rate (moves to the next unrated job), ← → to move.
+              Keys: O / X for location, then 1–4 to rate the role (moves to the next unrated job), ← → to move.
             </p>
           </CardContent>
         </Card>

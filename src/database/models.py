@@ -452,10 +452,18 @@ class ScoreCanaryRun(Base):
 # 1 hearted and 0 ignored matches, so an August prompt A/B could only compare one
 # score with another, never with what the user actually wanted.
 MATCH_LABELS = ("strong_apply", "apply", "maybe", "skip")
+LOCATION_FITS = ("ok", "not_ok")
 
 
 class MatchLabel(Base):
-    """The user's rating of a job: would they actually apply?
+    """The user's rating of a job, split into the role and its location.
+
+    `label` rates the ROLE assuming the location worked; `location_fit` says
+    whether it does. Kept apart because the rubric scores them apart: location
+    is decided in code from the user's preferences, the role by the model. One
+    combined "Skip" for a great role in the wrong city would mark the model's
+    role judgment wrong when it was right. Whether the user would actually
+    apply is derived (a role in a not-ok location counts as skip).
 
     Keyed by job, not by MatchResult: re-matching writes new MatchResult rows,
     and the rating must outlive any one score. Kept apart from
@@ -467,7 +475,8 @@ class MatchLabel(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     job_id = Column(Integer, ForeignKey("job_postings.id"), nullable=False, unique=True, index=True)
-    label = Column(String(20), nullable=False)  # one of MATCH_LABELS
+    label = Column(String(20), nullable=False)  # one of MATCH_LABELS: the role, location aside
+    location_fit = Column(String(10), nullable=True)  # one of LOCATION_FITS; NULL = not given
     note = Column(Text, nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc),

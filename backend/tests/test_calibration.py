@@ -225,9 +225,56 @@ def test_report_uses_score_at_selection(client, db_session, resume):
         label = {"high": "strong_apply", "mid": "maybe", "low": "skip"}[sample.stratum]
         client.put(f"/api/calibration/labels/{item['job_id']}", json={"label": label})
     r = client.get("/api/calibration/report").json()
-    assert r["rated"] == 9 and r["sample_size"] == 9
-    assert r["pairwise_accuracy"] == 1.0
-    assert r["alert_precision"] == 1.0 and r["strong_miss_rate"] == 0.0
+    assert r["sample_size"] == 9 and r["role"]["rated"] == 9
+    assert r["role"]["pairwise_accuracy"] == 1.0
+    assert r["role"]["alert_precision"] == 1.0 and r["role"]["strong_miss_rate"] == 0.0
+    assert r["location"] == {"ok": 0, "not_ok": 0, "unanswered": 9}
+
+
+# --- location rated separately from the role -------------------------------------
+
+def test_location_fit_saved_kept_and_cleared(client, db_session, resume):
+    job = add_match(db_session, "Senior Product Manager", "Acme", 80)
+    url = f"/api/calibration/labels/{job.id}"
+    client.put(url, json={"label": "strong_apply", "location_fit": "not_ok"})
+    client.put(url, json={"label": "apply"})  # location omitted: keep it
+    db_session.expire_all()
+    row = db_session.query(MatchLabel).filter_by(job_id=job.id).one()
+    assert (row.label, row.location_fit) == ("apply", "not_ok")
+    client.put(url, json={"label": "apply", "location_fit": None})  # explicit null: clear
+    db_session.expire_all()
+    assert db_session.query(MatchLabel).filter_by(job_id=job.id).one().location_fit is None
+
+
+def test_invalid_location_fit_rejected(client, db_session, resume):
+    job = add_match(db_session, "Senior Product Manager", "Acme", 80)
+    r = client.put(f"/api/calibration/labels/{job.id}", json={"label": "apply", "location_fit": "meh"})
+    assert r.status_code == 422
+
+
+def test_would_apply_derivation():
+    assert calibration.would_apply("strong_apply", "not_ok") == "skip"
+    assert calibration.would_apply("strong_apply", "ok") == "strong_apply"
+    assert calibration.would_apply("apply", None) == "apply"  # unanswered taken as OK
+
+
+def test_report_splits_role_from_would_apply(client, db_session, resume):
+    # A great role in a not-ok location: right for the role view (the scorer
+    # judged the role correctly), a wrong alert in the would-apply view.
+    seed_bands(db_session, per_band=3)
+    client.post("/api/calibration/sample", json={"size": 9})
+    for item in client.get("/api/calibration/items").json()["items"]:
+        sample = db_session.query(CalibrationSample).filter_by(job_id=item["job_id"]).one()
+        label = {"high": "strong_apply", "mid": "maybe", "low": "skip"}[sample.stratum]
+        location = "not_ok" if sample.stratum == "high" else "ok"
+        client.put(f"/api/calibration/labels/{item['job_id']}",
+                   json={"label": label, "location_fit": location})
+    r = client.get("/api/calibration/report").json()
+    assert r["location"] == {"ok": 6, "not_ok": 3, "unanswered": 0}
+    assert r["role"]["alert_precision"] == 1.0          # every 85+ role was strong
+    assert r["would_apply"]["alert_precision"] == 0.0   # ...but none is takeable
+    item = client.get("/api/calibration/items").json()["items"][0]
+    assert "location_fit" in item
 
 
 def test_calibration_requires_auth(client, db_session, resume, monkeypatch):

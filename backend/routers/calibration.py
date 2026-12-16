@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from backend.limiter import limiter
 from src.database.db import get_db
-from src.database.models import MATCH_LABELS, CalibrationSample, JobPosting, MatchLabel
+from src.database.models import LOCATION_FITS, MATCH_LABELS, CalibrationSample, JobPosting, MatchLabel
 from src.matching import calibration
 
 logger = logging.getLogger(__name__)
@@ -25,6 +25,8 @@ router = APIRouter()
 
 Label = Literal["strong_apply", "apply", "maybe", "skip"]
 assert set(Label.__args__) == set(MATCH_LABELS), "keep Label in step with MATCH_LABELS"
+LocationFit = Literal["ok", "not_ok"]
+assert set(LocationFit.__args__) == set(LOCATION_FITS), "keep LocationFit in step with LOCATION_FITS"
 
 
 class CalibrationItem(BaseModel):
@@ -37,6 +39,7 @@ class CalibrationItem(BaseModel):
     summary: Optional[str] = None
     posting_date: Optional[datetime] = None
     label: Optional[str] = None
+    location_fit: Optional[str] = None
     note: Optional[str] = None
 
 
@@ -53,7 +56,9 @@ class SampleRequest(BaseModel):
 
 
 class LabelRequest(BaseModel):
-    label: Label
+    label: Label  # the role, assuming the location worked
+    # Omitted = keep what's stored; explicit null = clear it.
+    location_fit: Optional[LocationFit] = None
     note: Optional[str] = Field(None, max_length=1000)
 
 
@@ -72,7 +77,9 @@ def list_items(request: Request, db: Session = Depends(get_db)):
         CalibrationItem(
             job_id=job.id, title=job.title, company=job.company, location=job.location,
             salary=job.salary, url=job.url, summary=job.summary, posting_date=job.posting_date,
-            label=label.label if label else None, note=label.note if label else None,
+            label=label.label if label else None,
+            location_fit=label.location_fit if label else None,
+            note=label.note if label else None,
         )
         for _sample, job, label in rows
     ]
@@ -116,12 +123,14 @@ def set_label(request: Request, job_id: int, body: LabelRequest, db: Session = D
     if not db.get(JobPosting, job_id):
         raise HTTPException(status_code=404, detail="Job not found")
     row = db.query(MatchLabel).filter(MatchLabel.job_id == job_id).first()
-    if row:
-        row.label, row.note = body.label, body.note
-    else:
-        db.add(MatchLabel(job_id=job_id, label=body.label, note=body.note))
+    if not row:
+        row = MatchLabel(job_id=job_id)
+        db.add(row)
+    row.label, row.note = body.label, body.note
+    if "location_fit" in body.model_fields_set:
+        row.location_fit = body.location_fit
     db.commit()
-    return {"job_id": job_id, "label": body.label, "note": body.note}
+    return {"job_id": job_id, "label": row.label, "location_fit": row.location_fit, "note": row.note}
 
 
 @router.delete("/labels/{job_id}", status_code=204)

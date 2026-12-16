@@ -202,15 +202,38 @@ def evaluate(pairs: List[Tuple[float, str]], high_threshold: float) -> Dict:
     }
 
 
+def would_apply(label: str, location_fit: Optional[str]) -> str:
+    """The decision an alert should predict: the role rating, unless the
+    location rules it out. An unanswered location is taken as OK."""
+    return "skip" if location_fit == "not_ok" else label
+
+
 def sample_report(db) -> Dict:
-    """evaluate() over the sample, using each job's score when it was drawn."""
+    """evaluate() over the sample, using each job's score when it was drawn.
+
+    Two views, because the score is used for two things:
+    - `role`: the score against the role rating alone. What the rubric's model
+      categories (domain, level, requirements, PM type) are judged by; location
+      is handled separately, in code.
+    - `would_apply`: against the derived decision (role, unless the location
+      rules it out). What alerts are judged by, since an alert for a role the
+      user can't take is a wrong alert whatever the reason.
+    """
     from src.database.models import MatchLabel
 
     rows = (
-        db.query(CalibrationSample.score_at_selection, MatchLabel.label)
+        db.query(CalibrationSample.score_at_selection, MatchLabel.label, MatchLabel.location_fit)
         .join(MatchLabel, MatchLabel.job_id == CalibrationSample.job_id)
         .all()
     )
-    report = evaluate(rows, get_high_match_threshold() * 100)
-    report["sample_size"] = db.query(CalibrationSample).count()
-    return report
+    threshold = get_high_match_threshold() * 100
+    return {
+        "sample_size": db.query(CalibrationSample).count(),
+        "location": {
+            "ok": sum(1 for *_, loc in rows if loc == "ok"),
+            "not_ok": sum(1 for *_, loc in rows if loc == "not_ok"),
+            "unanswered": sum(1 for *_, loc in rows if loc is None),
+        },
+        "role": evaluate([(s, label) for s, label, _ in rows], threshold),
+        "would_apply": evaluate([(s, would_apply(label, loc)) for s, label, loc in rows], threshold),
+    }

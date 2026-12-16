@@ -82,6 +82,7 @@ export interface JobListResponse {
 }
 
 export type CalibrationLabel = 'strong_apply' | 'apply' | 'maybe' | 'skip';
+export type LocationFit = 'ok' | 'not_ok';
 
 /** A job to rate. Deliberately carries no match score: see backend/routers/calibration.py. */
 export interface CalibrationItem {
@@ -93,7 +94,9 @@ export interface CalibrationItem {
   url?: string | null;
   summary?: string | null;
   posting_date?: string | null;
+  /** The role, assuming the location worked. */
   label?: CalibrationLabel | null;
+  location_fit?: LocationFit | null;
   note?: string | null;
 }
 
@@ -872,11 +875,13 @@ class ApiClient {
     });
   }
 
-  async setCalibrationLabel(jobId: number, label: CalibrationLabel, note?: string | null): Promise<void> {
-    await this.fetch(`/calibration/labels/${jobId}`, {
-      method: 'PUT',
-      body: JSON.stringify({ label, note: note || null }),
-    });
+  /** `locationFit` undefined leaves the stored answer alone; null clears it. */
+  async setCalibrationLabel(
+    jobId: number, label: CalibrationLabel, note?: string | null, locationFit?: LocationFit | null
+  ): Promise<void> {
+    const body: Record<string, unknown> = { label, note: note || null };
+    if (locationFit !== undefined) body.location_fit = locationFit;
+    await this.fetch(`/calibration/labels/${jobId}`, { method: 'PUT', body: JSON.stringify(body) });
   }
 
   async clearCalibrationLabel(jobId: number): Promise<void> {
@@ -1432,15 +1437,24 @@ export function useCreateCalibrationSample() {
 export function useSetCalibrationLabel() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ jobId, label, note }: { jobId: number; label: CalibrationLabel | null; note?: string | null }) =>
-      label ? api.setCalibrationLabel(jobId, label, note) : api.clearCalibrationLabel(jobId),
-    onMutate: async ({ jobId, label, note }) => {
+    mutationFn: ({ jobId, label, note, locationFit }: {
+      jobId: number; label: CalibrationLabel | null; note?: string | null; locationFit?: LocationFit | null;
+    }) =>
+      label ? api.setCalibrationLabel(jobId, label, note, locationFit) : api.clearCalibrationLabel(jobId),
+    onMutate: async ({ jobId, label, note, locationFit }) => {
       // Optimistic, so rating with the keyboard never waits on the network.
       await queryClient.cancelQueries({ queryKey: ['calibration'] });
       queryClient.setQueryData<CalibrationItems>(['calibration'], (old) => {
         if (!old) return old;
         const items = old.items.map((i) =>
-          i.job_id === jobId ? { ...i, label, note: label ? note ?? i.note : null } : i
+          i.job_id === jobId
+            ? {
+                ...i,
+                label,
+                note: label ? note ?? i.note : null,
+                location_fit: !label ? null : locationFit !== undefined ? locationFit : i.location_fit,
+              }
+            : i
         );
         return { ...old, items, rated: items.filter((i) => i.label).length };
       });

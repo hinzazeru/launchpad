@@ -164,6 +164,8 @@ async def startup_event():
             ("job_postings", "repost_count", "INTEGER DEFAULT 0"),
             # reposts re-scored per run — makes a dead repost filter self-reporting
             ("search_performance", "reposts_rematched", "INTEGER"),
+            # calibration: role rating and location rated separately
+            ("match_labels", "location_fit", "VARCHAR(10)"),
         ]
 
         # Whitelist valid table/column names to prevent injection
