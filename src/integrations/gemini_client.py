@@ -843,7 +843,10 @@ class GeminiClient:
                 contents="Respond with only the word 'OK'.",
                 config=types.GenerateContentConfig(
                     temperature=0.0,
-                    max_output_tokens=10,
+                    # Covers thinking + output for gemini-3-* models. At 10, thinking
+                    # used the whole budget and a working key read as down
+                    # (finish_reason: MAX_TOKENS). Only used tokens are billed.
+                    max_output_tokens=1024,
                 )
             )
 
