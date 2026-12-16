@@ -183,9 +183,26 @@ export function Calibrate() {
       </div>
 
       {done && (
-        <div className="flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm">
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm">
           <CheckCircle className="h-4 w-4 text-emerald-500" />
-          All {items.length} rated. You can still revisit and change any of them.
+          <span className="flex-1">All {items.length} rated. You can still revisit and change any of them.</span>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={createSample.isPending}
+            onClick={() =>
+              createSample.mutate(true, {
+                onSuccess: (r) => {
+                  setIndex(null);  // jump to the first new job
+                  toast.success('Added more jobs', `${r.total} jobs from companies not yet in the sample`);
+                },
+                onError: (e) => toast.error('Could not add jobs', e instanceof Error ? e.message : ''),
+              })
+            }
+          >
+            {createSample.isPending && <Loader2 className="animate-spin" />}
+            Rate 60 more
+          </Button>
         </div>
       )}
 

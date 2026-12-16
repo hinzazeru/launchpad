@@ -60,6 +60,7 @@ def draw_sample(
     days: int = 180,
     seed: Optional[int] = None,
     now: Optional[datetime] = None,
+    extend: bool = False,
 ) -> Dict[str, int]:
     """Draw and persist a stratified sample; returns jobs drawn per stratum.
 
@@ -68,28 +69,36 @@ def draw_sample(
     so a single prolific employer can't dominate the ratings. Raises
     ValueError if a sample already exists: redrawing would silently orphan
     ratings already given, so it has to be an explicit reset.
+
+    `extend=True` adds a new batch to an existing sample instead, skipping
+    every company already in it, so the batches are independent and one can
+    serve as a held-out check on a rubric tuned on the other.
     """
-    if db.query(CalibrationSample).count():
+    existing = db.query(CalibrationSample).all()
+    if existing and not extend:
         raise ValueError("A calibration sample already exists; reset it first")
+    batch = max((s.batch or 1 for s in existing), default=0) + 1
+    first_position = max((s.position for s in existing), default=-1) + 1
 
     now = now or datetime.now(timezone.utc)
     high_threshold = get_high_match_threshold() * 100
     pm = get_profile("product_manager")
     rng = random.Random(seed)
 
+    chosen: List[Tuple[JobPosting, float, str]] = []
+    used_companies = {s.job_posting.company.strip().lower() for s in existing}
+
     pools: Dict[str, List[Tuple[JobPosting, float]]] = {s: [] for s in STRATA}
     seen_titles = set()
     for job, score in _latest_matches(db, (now - timedelta(days=days)).replace(tzinfo=None)):
         key = (job.title.strip().lower(), job.company.strip().lower())
-        if key in seen_titles or not title_matches(job.title, pm):
+        if (key in seen_titles or job.company.strip().lower() in used_companies
+                or not title_matches(job.title, pm)):
             continue
         seen_titles.add(key)
         pools[stratum_for(score, high_threshold)].append((job, score))
     for pool in pools.values():
         rng.shuffle(pool)
-
-    chosen: List[Tuple[JobPosting, float, str]] = []
-    used_companies = set()
 
     def take(stratum: str, n: int) -> int:
         taken = 0
@@ -120,13 +129,13 @@ def draw_sample(
     # Presentation order is shuffled across bands so the user can't infer a
     # job's score from where it sits in the queue.
     rng.shuffle(chosen)
-    for position, (job, score, stratum) in enumerate(chosen):
-        db.add(CalibrationSample(job_id=job.id, stratum=stratum,
+    for position, (job, score, stratum) in enumerate(chosen, start=first_position):
+        db.add(CalibrationSample(job_id=job.id, stratum=stratum, batch=batch,
                                  score_at_selection=score, position=position))
     db.commit()
 
     counts = {s: sum(1 for _, _, st in chosen if st == s) for s in STRATA}
-    logger.info(f"Calibration sample drawn: {counts} from the last {days} days")
+    logger.info(f"Calibration batch {batch} drawn: {counts} from the last {days} days")
     return counts
 
 
@@ -208,8 +217,10 @@ def would_apply(label: str, location_fit: Optional[str]) -> str:
     return "skip" if location_fit == "not_ok" else label
 
 
-def sample_report(db) -> Dict:
+def sample_report(db, batch: Optional[int] = None) -> Dict:
     """evaluate() over the sample, using each job's score when it was drawn.
+
+    `batch` limits it to one draw; by default every batch counts.
 
     Two views, because the score is used for two things:
     - `role`: the score against the role rating alone. What the rubric's model
@@ -221,14 +232,24 @@ def sample_report(db) -> Dict:
     """
     from src.database.models import MatchLabel
 
+    samples = db.query(CalibrationSample)
+    if batch is not None:
+        samples = samples.filter(CalibrationSample.batch == batch)
+    batches = dict(
+        db.query(CalibrationSample.batch, func.count(CalibrationSample.id))
+        .group_by(CalibrationSample.batch).all()
+    )
     rows = (
-        db.query(CalibrationSample.score_at_selection, MatchLabel.label, MatchLabel.location_fit)
+        samples.with_entities(CalibrationSample.score_at_selection, MatchLabel.label,
+                              MatchLabel.location_fit)
         .join(MatchLabel, MatchLabel.job_id == CalibrationSample.job_id)
         .all()
     )
     threshold = get_high_match_threshold() * 100
     return {
-        "sample_size": db.query(CalibrationSample).count(),
+        "batch": batch,
+        "batches": batches,
+        "sample_size": samples.count(),
         "location": {
             "ok": sum(1 for *_, loc in rows if loc == "ok"),
             "not_ok": sum(1 for *_, loc in rows if loc == "not_ok"),

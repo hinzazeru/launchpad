@@ -105,6 +105,29 @@ def test_second_draw_refused_until_reset(db_session, resume):
     assert sum(calibration.draw_sample(db_session, size=9, seed=2, now=NOW).values()) == 9
 
 
+def test_extend_adds_a_batch_of_new_companies(db_session, resume):
+    seed_bands(db_session)
+    calibration.draw_sample(db_session, size=9, seed=1, now=NOW)
+    first = drawn(db_session)
+    # A second job at an already-sampled company must not be drawn.
+    sampled_company = next(iter(first.values())).job_posting.company
+    add_match(db_session, "Principal Product Manager", sampled_company, 90)
+
+    assert sum(calibration.draw_sample(db_session, size=9, seed=2, now=NOW, extend=True).values()) == 9
+    new = {j: s for j, s in drawn(db_session).items() if j not in first}
+    assert len(new) == 9
+    assert {s.batch for s in first.values()} == {1} and {s.batch for s in new.values()} == {2}
+    assert min(s.position for s in new.values()) == max(s.position for s in first.values()) + 1
+    first_companies = {s.job_posting.company for s in first.values()}
+    assert not first_companies & {s.job_posting.company for s in new.values()}
+
+
+def test_extend_on_an_empty_sample_is_batch_one(db_session, resume):
+    seed_bands(db_session, per_band=3)
+    calibration.draw_sample(db_session, size=9, seed=1, now=NOW, extend=True)
+    assert {s.batch for s in drawn(db_session).values()} == {1}
+
+
 # --- API -----------------------------------------------------------------------
 
 def test_items_never_reveal_the_score(client, db_session, resume):
@@ -132,6 +155,25 @@ def test_second_sample_conflicts(client, db_session, resume):
 
 def test_empty_window_is_a_clear_error(client, db_session, resume):
     assert client.post("/api/calibration/sample", json={"size": 9}).status_code == 422
+
+
+def test_extend_via_api_and_report_by_batch(client, db_session, resume):
+    seed_bands(db_session, per_band=4)  # 12 companies: 6 + 6
+    client.post("/api/calibration/sample", json={"size": 6})
+    r = client.post("/api/calibration/sample", json={"size": 6, "extend": True})
+    assert r.status_code == 201 and r.json()["total"] == 6
+    items = client.get("/api/calibration/items").json()["items"]
+    assert len(items) == 12
+    for item in items:
+        client.put(f"/api/calibration/labels/{item['job_id']}", json={"label": "apply"})
+
+    everything = client.get("/api/calibration/report").json()
+    assert everything["sample_size"] == 12 and everything["batches"] == {"1": 6, "2": 6}
+    second = client.get("/api/calibration/report?batch=2").json()
+    assert second["sample_size"] == 6 and second["role"]["rated"] == 6
+
+    # Every company is now sampled: nothing left to add.
+    assert client.post("/api/calibration/sample", json={"size": 6, "extend": True}).status_code == 422
 
 
 def test_label_create_replace_clear(client, db_session, resume):

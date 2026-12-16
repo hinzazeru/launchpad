@@ -53,6 +53,7 @@ class SampleRequest(BaseModel):
     size: int = Field(60, ge=6, le=200)
     days: int = Field(180, ge=7, le=730)
     seed: Optional[int] = None
+    extend: bool = False  # add a batch to the existing sample instead of a 409
 
 
 class LabelRequest(BaseModel):
@@ -89,23 +90,27 @@ def list_items(request: Request, db: Session = Depends(get_db)):
 
 @router.get("/report")
 @limiter.limit("30/minute")
-def report(request: Request, db: Session = Depends(get_db)):
+def report(request: Request, batch: Optional[int] = None, db: Session = Depends(get_db)):
     """How the current scorer agrees with the ratings given so far (Task A.4).
 
     API-only on purpose: it carries scores, so no screen shows it while rating.
+    `?batch=N` limits it to one draw.
     """
-    return calibration.sample_report(db)
+    return calibration.sample_report(db, batch=batch)
 
 
 @router.post("/sample", status_code=201)
 @limiter.limit("10/minute")
 def create_sample(request: Request, body: SampleRequest, db: Session = Depends(get_db)):
     try:
-        counts = calibration.draw_sample(db, size=body.size, days=body.days, seed=body.seed)
+        counts = calibration.draw_sample(db, size=body.size, days=body.days, seed=body.seed,
+                                         extend=body.extend)
     except ValueError as e:
         raise HTTPException(status_code=409, detail=str(e))
     if not sum(counts.values()):
-        raise HTTPException(status_code=422, detail=f"No matched PM jobs in the last {body.days} days")
+        detail = (f"No unsampled companies with matched PM jobs in the last {body.days} days"
+                  if body.extend else f"No matched PM jobs in the last {body.days} days")
+        raise HTTPException(status_code=422, detail=detail)
     return {"counts": counts, "total": sum(counts.values())}
 
 

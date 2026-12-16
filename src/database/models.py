@@ -504,6 +504,9 @@ class CalibrationSample(Base):
     stratum = Column(String(20), nullable=False)  # high | mid | low
     score_at_selection = Column(Float, nullable=False)
     position = Column(Integer, nullable=False)  # stable presentation order
+    # Which draw the job came from: 1 for the first sample, 2+ for extensions.
+    # Lets a rubric be tuned on one batch and checked on another.
+    batch = Column(Integer, nullable=False, default=1)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
     job_posting = relationship("JobPosting")

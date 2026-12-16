@@ -166,6 +166,8 @@ async def startup_event():
             ("search_performance", "reposts_rematched", "INTEGER"),
             # calibration: role rating and location rated separately
             ("match_labels", "location_fit", "VARCHAR(10)"),
+            # calibration: extra samples drawn after the first are numbered batches
+            ("calibration_samples", "batch", "INTEGER DEFAULT 1"),
         ]
 
         # Whitelist valid table/column names to prevent injection

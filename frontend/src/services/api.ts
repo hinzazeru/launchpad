@@ -868,10 +868,11 @@ class ApiClient {
     return this.fetch<CalibrationItems>('/calibration/items');
   }
 
-  async createCalibrationSample(size = 60, days = 180): Promise<{ counts: Record<string, number>; total: number }> {
+  /** `extend` adds a batch of new companies to the existing sample. */
+  async createCalibrationSample(extend = false, size = 60, days = 180): Promise<{ counts: Record<string, number>; total: number }> {
     return this.fetch('/calibration/sample', {
       method: 'POST',
-      body: JSON.stringify({ size, days }),
+      body: JSON.stringify({ size, days, extend }),
     });
   }
 
@@ -1429,7 +1430,7 @@ export function useCalibrationItems() {
 export function useCreateCalibrationSample() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: () => api.createCalibrationSample(),
+    mutationFn: (extend?: boolean) => api.createCalibrationSample(extend),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['calibration'] }),
   });
 }
