@@ -22,8 +22,18 @@ def _mode() -> str:
     return auth.auth_mode(auth.app_password(), auth.session_secret(), auth.is_production())
 
 
+def _login_bucket(request: Request) -> str:
+    # One shared bucket, not per-IP. Behind Railway's proxy the per-IP key
+    # (get_remote_address) never limited anything in production: 13 wrong
+    # logins in a minute all came back 401. With a single user, every login
+    # attempt is either that user or an attacker, so counting them together is
+    # both correct and proxy-proof. Cost: an attacker can lock the real user out
+    # a minute at a time, accepted for a single-user app.
+    return "login"
+
+
 @router.post("/login", status_code=204)
-@limiter.limit("5/minute")
+@limiter.limit("5/minute", key_func=_login_bucket)
 def login(request: Request, body: LoginRequest, response: Response):
     mode = _mode()
     if mode == auth.MISCONFIGURED:

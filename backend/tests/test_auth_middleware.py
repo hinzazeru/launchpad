@@ -109,6 +109,20 @@ def test_login_rate_limited(client, enforced):
     assert codes[5] == 429
 
 
+def test_login_limit_is_shared_across_client_addresses(enforced):
+    # Regression: per-IP keying never limited anything behind Railway's proxy.
+    # Attempts from different addresses must draw from the same bucket.
+    from fastapi.testclient import TestClient
+    from backend.main import app
+
+    codes = []
+    for i in range(6):
+        with TestClient(app, client=(f"10.0.0.{i}", 50000)) as c:
+            codes.append(_login(c, "wrong").status_code)
+    assert codes[:5] == [401] * 5
+    assert codes[5] == 429
+
+
 def test_production_without_secrets_fails_closed(client, monkeypatch):
     monkeypatch.setenv("PRODUCTION", "true")
     monkeypatch.setenv("APP_PASSWORD", "")
