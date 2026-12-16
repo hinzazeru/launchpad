@@ -7,6 +7,7 @@ import { useToastActions } from '@/components/ui/toast';
 import { cn } from '@/lib/utils';
 import {
   type CalibrationLabel,
+  type CalibrationReason,
   type LocationFit,
   useCalibrationItems,
   useCreateCalibrationSample,
@@ -21,7 +22,8 @@ import {
  *
  * The role and its location are rated separately: the rubric scores location
  * in code and the role with the model, so one combined "skip" for a great role
- * in the wrong city would blame the wrong part.
+ * in the wrong city would blame the wrong part. The optional reasons mirror the
+ * rubric's categories, so each one checks a single category's score.
  */
 
 const LABELS: { value: CalibrationLabel; text: string; hint: string; key: string; tone: string }[] = [
@@ -29,6 +31,17 @@ const LABELS: { value: CalibrationLabel; text: string; hint: string; key: string
   { value: 'apply', text: 'Apply', hint: 'Worth applying', key: '2', tone: 'border-sky-500 bg-sky-500/15 text-sky-600 dark:text-sky-400' },
   { value: 'maybe', text: 'Maybe', hint: 'Only if little else', key: '3', tone: 'border-amber-500 bg-amber-500/15 text-amber-600 dark:text-amber-400' },
   { value: 'skip', text: 'Skip', hint: 'Not for me', key: '4', tone: 'border-rose-500 bg-rose-500/15 text-rose-600 dark:text-rose-400' },
+];
+
+const REASONS: { value: CalibrationReason; text: string; key: string }[] = [
+  { value: 'wrong_domain', text: 'Wrong domain', key: 'd' },
+  { value: 'too_junior', text: 'Too junior', key: 'j' },
+  { value: 'too_senior', text: 'Too senior', key: 's' },
+  { value: 'wrong_pm_type', text: 'Wrong kind of PM', key: 'k' },
+  { value: 'unmet_requirements', text: "Requirements I don't meet", key: 'r' },
+  { value: 'company', text: 'Company', key: 'c' },
+  { value: 'pay', text: 'Pay', key: 'p' },
+  { value: 'contract', text: 'Contract / agency', key: 't' },
 ];
 
 const LOCATIONS: { value: LocationFit; text: string; key: string; tone: string }[] = [
@@ -53,17 +66,21 @@ export function Calibrate() {
   }, [items, chosenIndex]);
 
   const current = index !== null ? items[index] : undefined;
-  // Unsaved note text per job; falls back to the saved note.
-  const [draftNotes, setDraftNotes] = useState<Record<number, string>>({});
-  const note = current ? draftNotes[current.job_id] ?? current.note ?? '' : '';
+  // Drafts are keyed by item, not job: a repeat is the same job a second time.
+  // Unsaved note text per item; falls back to the saved note.
+  const [draftNotes, setDraftNotes] = useState<Record<string, string>>({});
+  const note = current ? draftNotes[current.key] ?? current.note ?? '' : '';
   const setNote = (value: string) =>
-    current && setDraftNotes((d) => ({ ...d, [current.job_id]: value }));
+    current && setDraftNotes((d) => ({ ...d, [current.key]: value }));
 
-  // Location answer chosen before the role is rated is held per job until the
-  // rating saves it. On an already-rated job it saves straight away.
-  const [draftLocations, setDraftLocations] = useState<Record<number, LocationFit | null>>({});
-  const draftLocation = current ? draftLocations[current.job_id] : undefined;
+  // Location and reasons chosen before the role is rated are held per item
+  // until the rating saves them. On an already-rated item they save straight away.
+  const [draftLocations, setDraftLocations] = useState<Record<string, LocationFit | null>>({});
+  const draftLocation = current ? draftLocations[current.key] : undefined;
   const locationFit = draftLocation !== undefined ? draftLocation : current?.location_fit ?? null;
+  const [draftReasons, setDraftReasons] = useState<Record<string, CalibrationReason[]>>({});
+  const draftReason = current ? draftReasons[current.key] : undefined;
+  const reasons = useMemo(() => draftReason ?? current?.reasons ?? [], [draftReason, current]);
 
   const nextUnrated = useCallback(
     (from: number) => {
@@ -80,22 +97,22 @@ export function Calibrate() {
     (label: CalibrationLabel) => {
       if (!current || index === null) return;
       setLabel.mutate(
-        { jobId: current.job_id, label, note, locationFit: draftLocation },
+        { item: current, label, note, locationFit: draftLocation, reasons: draftReason },
         { onError: (e) => toast.error('Not saved', e instanceof Error ? e.message : 'Rating failed') }
       );
       setIndex(nextUnrated(index));
     },
-    [current, index, note, draftLocation, nextUnrated, setLabel, toast]
+    [current, index, note, draftLocation, draftReason, nextUnrated, setLabel, toast]
   );
 
   const chooseLocation = useCallback(
     (fit: LocationFit) => {
       if (!current) return;
       const next = locationFit === fit ? null : fit;  // pressing it again clears
-      setDraftLocations((d) => ({ ...d, [current.job_id]: next }));
+      setDraftLocations((d) => ({ ...d, [current.key]: next }));
       if (current.label) {
         setLabel.mutate(
-          { jobId: current.job_id, label: current.label, note, locationFit: next },
+          { item: current, label: current.label, note, locationFit: next },
           { onError: (e) => toast.error('Not saved', e instanceof Error ? e.message : 'Location failed') }
         );
       }
@@ -103,19 +120,36 @@ export function Calibrate() {
     [current, locationFit, note, setLabel, toast]
   );
 
+  const toggleReason = useCallback(
+    (reason: CalibrationReason) => {
+      if (!current) return;
+      const next = reasons.includes(reason) ? reasons.filter((r) => r !== reason) : [...reasons, reason];
+      setDraftReasons((d) => ({ ...d, [current.key]: next }));
+      if (current.label) {
+        setLabel.mutate(
+          { item: current, label: current.label, note, reasons: next },
+          { onError: (e) => toast.error('Not saved', e instanceof Error ? e.message : 'Reason failed') }
+        );
+      }
+    },
+    [current, reasons, note, setLabel, toast]
+  );
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLTextAreaElement || e.metaKey || e.ctrlKey || e.altKey) return;
       const choice = LABELS.find((l) => l.key === e.key);
       const place = LOCATIONS.find((l) => l.key === e.key.toLowerCase());
+      const reason = REASONS.find((r) => r.key === e.key.toLowerCase());
       if (choice) rate(choice.value);
       else if (place) chooseLocation(place.value);
+      else if (reason) toggleReason(reason.value);
       else if (e.key === 'ArrowLeft' && index !== null) setIndex(Math.max(0, index - 1));
       else if (e.key === 'ArrowRight' && index !== null) setIndex(Math.min(items.length - 1, index + 1));
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [rate, chooseLocation, index, items.length]);
+  }, [rate, chooseLocation, toggleReason, index, items.length]);
 
   const header = (
     <div className="space-y-1">
@@ -251,6 +285,31 @@ export function Calibrate() {
               </div>
             </div>
 
+            <div className="space-y-2">
+              <p className="text-sm font-medium">
+                What held it back?{' '}
+                <span className="font-normal text-muted-foreground">Optional, pick any. Skip for a strong apply.</span>
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {REASONS.map((r) => (
+                  <button
+                    key={r.value}
+                    onClick={() => toggleReason(r.value)}
+                    aria-pressed={reasons.includes(r.value)}
+                    className={cn(
+                      'rounded-full border px-3 py-1 text-sm transition-colors',
+                      reasons.includes(r.value)
+                        ? 'border-violet-500 bg-violet-500/15 text-violet-600 dark:text-violet-400'
+                        : 'border-border hover:bg-muted'
+                    )}
+                  >
+                    <span className="mr-1.5 hidden sm:inline text-xs text-muted-foreground uppercase">{r.key}</span>
+                    {r.text}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <p className="text-sm font-medium">How good is the role, if the location worked?</p>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 !mt-2">
               {LABELS.map((l) => (
@@ -287,8 +346,9 @@ export function Calibrate() {
               {current.label && (
                 <Button variant="ghost" size="sm"
                         onClick={() => {
-                          setDraftLocations((d) => ({ ...d, [current.job_id]: null }));
-                          setLabel.mutate({ jobId: current.job_id, label: null });
+                          setDraftLocations((d) => ({ ...d, [current.key]: null }));
+                          setDraftReasons((d) => ({ ...d, [current.key]: [] }));
+                          setLabel.mutate({ item: current, label: null });
                         }}>
                   Clear rating
                 </Button>
@@ -299,7 +359,8 @@ export function Calibrate() {
               </Button>
             </div>
             <p className="hidden sm:block text-xs text-muted-foreground">
-              Keys: O / X for location, then 1–4 to rate the role (moves to the next unrated job), ← → to move.
+              Keys: O / X for location, the letters shown for reasons, then 1–4 to rate the role
+              (moves to the next unrated job), ← → to move.
             </p>
           </CardContent>
         </Card>

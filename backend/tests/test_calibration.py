@@ -325,3 +325,113 @@ def test_calibration_requires_auth(client, db_session, resume, monkeypatch):
     monkeypatch.setenv("PRODUCTION", "false")
     assert client.get("/api/calibration/items").status_code == 401
     assert client.put("/api/calibration/labels/1", json={"label": "skip"}).status_code == 401
+
+
+# --- reasons: what held a role back ------------------------------------------------
+
+def test_reasons_saved_kept_and_cleared(client, db_session, resume):
+    job = add_match(db_session, "Senior Product Manager", "Acme", 80)
+    url = f"/api/calibration/labels/{job.id}"
+    r = client.put(url, json={"label": "maybe", "reasons": ["pay", "wrong_domain", "pay"]})
+    assert r.json()["reasons"] == ["wrong_domain", "pay"]  # deduped, canonical order
+    assert client.put(url, json={"label": "skip"}).json()["reasons"] == ["wrong_domain", "pay"]
+    assert client.put(url, json={"label": "skip", "reasons": []}).json()["reasons"] == []
+
+
+def test_unknown_reason_rejected(client, db_session, resume):
+    job = add_match(db_session, "Senior Product Manager", "Acme", 80)
+    r = client.put(f"/api/calibration/labels/{job.id}", json={"label": "skip", "reasons": ["vibes"]})
+    assert r.status_code == 422
+
+
+def test_report_counts_reasons_by_label(client, db_session, resume):
+    seed_bands(db_session, per_band=2)
+    client.post("/api/calibration/sample", json={"size": 6})
+    ids = [i["job_id"] for i in client.get("/api/calibration/items").json()["items"]]
+    client.put(f"/api/calibration/labels/{ids[0]}", json={"label": "skip", "reasons": ["wrong_domain"]})
+    client.put(f"/api/calibration/labels/{ids[1]}", json={"label": "maybe", "reasons": ["wrong_domain", "pay"]})
+    client.put(f"/api/calibration/labels/{ids[2]}", json={"label": "apply"})
+    assert client.get("/api/calibration/report").json()["reasons"] == {
+        "wrong_domain": {"skip": 1, "maybe": 1}, "pay": {"maybe": 1},
+    }
+
+
+# --- repeats: how consistently the user rates --------------------------------------
+
+def rate_batch_one(client, db_session):
+    seed_bands(db_session, per_band=8)
+    client.post("/api/calibration/sample", json={"size": 12, "seed": 1})
+    labels = ["strong_apply", "apply", "maybe", "skip"]
+    for n, item in enumerate(client.get("/api/calibration/items").json()["items"]):
+        client.put(f"/api/calibration/labels/{item['job_id']}",
+                   json={"label": labels[n % 4], "location_fit": "ok"})
+
+
+def test_extend_adds_repeats_across_labels(client, db_session, resume):
+    rate_batch_one(client, db_session)
+    r = client.post("/api/calibration/sample", json={"size": 6, "extend": True, "seed": 2})
+    assert r.status_code == 201 and r.json()["repeats"] == 6
+    items = client.get("/api/calibration/items").json()["items"]
+    repeats = [i for i in items if i["kind"] == "repeat"]
+    assert len(repeats) == 6 and len(items) == 12 + 6 + 6
+    assert len({i["key"] for i in items}) == len(items)
+    # Shown unrated, never with the first answer, and only after the rated batch 1.
+    assert all(i["label"] is None and i["location_fit"] is None for i in repeats)
+    assert all(i["kind"] == "sample" and i["label"] for i in items[:12])
+    first = {l.job_id: l.label for l in db_session.query(MatchLabel)}
+    assert {first[i["job_id"]] for i in repeats} == {"strong_apply", "apply", "maybe", "skip"}
+
+
+def test_repeat_rating_never_overwrites_the_first(client, db_session, resume):
+    rate_batch_one(client, db_session)
+    client.post("/api/calibration/sample", json={"size": 6, "extend": True, "seed": 2})
+    repeat = next(i for i in client.get("/api/calibration/items").json()["items"]
+                  if i["kind"] == "repeat")
+    before = db_session.query(MatchLabel).filter_by(job_id=repeat["job_id"]).one().label
+    other = "skip" if before != "skip" else "strong_apply"
+    assert client.put(f"/api/calibration/repeats/{repeat['job_id']}",
+                      json={"label": other, "location_fit": "ok"}).status_code == 200
+    db_session.expire_all()
+    assert db_session.query(MatchLabel).filter_by(job_id=repeat["job_id"]).one().label == before
+    items = client.get("/api/calibration/items").json()["items"]
+    again = next(i for i in items if i["key"] == repeat["key"])
+    original = next(i for i in items if i["key"] == f"sample-{repeat['job_id']}")
+    assert again["label"] == other and original["label"] == before
+
+    c = client.get("/api/calibration/report").json()["consistency"]
+    assert c["n"] == 1 and c["same_label"] == 0.0 and c["same_location"] == 1.0
+
+    assert client.delete(f"/api/calibration/repeats/{repeat['job_id']}").status_code == 204
+    assert client.get("/api/calibration/report").json()["consistency"]["n"] == 0
+
+
+def test_repeats_need_a_later_batch_and_only_once(client, db_session, resume):
+    rate_batch_one(client, db_session)
+    assert client.post("/api/calibration/repeats").status_code == 409  # no batch 2 yet
+    client.post("/api/calibration/sample", json={"size": 6, "extend": True})
+    assert client.post("/api/calibration/repeats").status_code == 409  # already has them
+    assert client.put("/api/calibration/repeats/999999", json={"label": "skip"}).status_code == 404
+
+
+def test_repeats_added_later_go_after_rated_jobs(db_session, client, resume):
+    # A batch drawn before repeats existed: they land among its unrated jobs only.
+    rate_batch_one(client, db_session)
+    calibration.draw_sample(db_session, size=6, seed=3, now=NOW, extend=True)
+    batch_two = (db_session.query(CalibrationSample).filter_by(batch=2)
+                 .order_by(CalibrationSample.position).all())
+    for s in batch_two[:2]:
+        client.put(f"/api/calibration/labels/{s.job_id}", json={"label": "apply"})
+    assert calibration.add_repeats(db_session, n=4, seed=1) == 4
+    items = client.get("/api/calibration/items").json()["items"]
+    assert [i["job_id"] for i in items[12:14]] == [s.job_id for s in batch_two[:2]]
+    assert len(items) == 12 + 6 + 4
+
+
+def test_consistency_metric():
+    c = calibration.consistency([
+        ("apply", "apply", "ok", "ok"),
+        ("apply", "maybe", "ok", "not_ok"),
+        ("strong_apply", "skip", None, "ok"),
+    ])
+    assert c == {"n": 3, "same_label": 0.333, "within_one": 0.667, "same_location": 0.5}
+    assert calibration.consistency([])["same_label"] is None

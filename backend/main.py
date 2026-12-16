@@ -168,6 +168,8 @@ async def startup_event():
             ("match_labels", "location_fit", "VARCHAR(10)"),
             # calibration: extra samples drawn after the first are numbered batches
             ("calibration_samples", "batch", "INTEGER DEFAULT 1"),
+            # calibration: what held a role back (multi-select)
+            ("match_labels", "reasons", "JSON"),
         ]
 
         # Whitelist valid table/column names to prevent injection

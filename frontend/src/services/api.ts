@@ -83,9 +83,16 @@ export interface JobListResponse {
 
 export type CalibrationLabel = 'strong_apply' | 'apply' | 'maybe' | 'skip';
 export type LocationFit = 'ok' | 'not_ok';
+/** What held a role back. Mirrors the rubric's categories (MATCH_REASONS in models.py). */
+export type CalibrationReason =
+  | 'wrong_domain' | 'too_junior' | 'too_senior' | 'wrong_pm_type'
+  | 'unmet_requirements' | 'company' | 'pay' | 'contract';
 
 /** A job to rate. Deliberately carries no match score: see backend/routers/calibration.py. */
 export interface CalibrationItem {
+  /** Unique per item: a repeat is the same job a second time. */
+  key: string;
+  kind: 'sample' | 'repeat';
   job_id: number;
   title: string;
   company: string;
@@ -97,6 +104,7 @@ export interface CalibrationItem {
   /** The role, assuming the location worked. */
   label?: CalibrationLabel | null;
   location_fit?: LocationFit | null;
+  reasons: CalibrationReason[];
   note?: string | null;
 }
 
@@ -876,17 +884,19 @@ class ApiClient {
     });
   }
 
-  /** `locationFit` undefined leaves the stored answer alone; null clears it. */
+  /** `locationFit` / `reasons` undefined leave the stored answer alone; null / [] clear it. */
   async setCalibrationLabel(
-    jobId: number, label: CalibrationLabel, note?: string | null, locationFit?: LocationFit | null
+    item: Pick<CalibrationItem, 'kind' | 'job_id'>, label: CalibrationLabel, note?: string | null,
+    locationFit?: LocationFit | null, reasons?: CalibrationReason[]
   ): Promise<void> {
     const body: Record<string, unknown> = { label, note: note || null };
     if (locationFit !== undefined) body.location_fit = locationFit;
-    await this.fetch(`/calibration/labels/${jobId}`, { method: 'PUT', body: JSON.stringify(body) });
+    if (reasons !== undefined) body.reasons = reasons;
+    await this.fetch(calibrationPath(item), { method: 'PUT', body: JSON.stringify(body) });
   }
 
-  async clearCalibrationLabel(jobId: number): Promise<void> {
-    await this.fetch(`/calibration/labels/${jobId}`, { method: 'DELETE' });
+  async clearCalibrationLabel(item: Pick<CalibrationItem, 'kind' | 'job_id'>): Promise<void> {
+    await this.fetch(calibrationPath(item), { method: 'DELETE' });
   }
 
   // Resumes endpoints
@@ -1419,6 +1429,10 @@ export function useUpdateJobStatus() {
   });
 }
 
+function calibrationPath(item: Pick<CalibrationItem, 'kind' | 'job_id'>): string {
+  return `/calibration/${item.kind === 'repeat' ? 'repeats' : 'labels'}/${item.job_id}`;
+}
+
 export function useCalibrationItems() {
   return useQuery({
     queryKey: ['calibration'],
@@ -1438,22 +1452,26 @@ export function useCreateCalibrationSample() {
 export function useSetCalibrationLabel() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ jobId, label, note, locationFit }: {
-      jobId: number; label: CalibrationLabel | null; note?: string | null; locationFit?: LocationFit | null;
+    mutationFn: ({ item, label, note, locationFit, reasons }: {
+      item: CalibrationItem; label: CalibrationLabel | null; note?: string | null;
+      locationFit?: LocationFit | null; reasons?: CalibrationReason[];
     }) =>
-      label ? api.setCalibrationLabel(jobId, label, note, locationFit) : api.clearCalibrationLabel(jobId),
-    onMutate: async ({ jobId, label, note, locationFit }) => {
+      label
+        ? api.setCalibrationLabel(item, label, note, locationFit, reasons)
+        : api.clearCalibrationLabel(item),
+    onMutate: async ({ item, label, note, locationFit, reasons }) => {
       // Optimistic, so rating with the keyboard never waits on the network.
       await queryClient.cancelQueries({ queryKey: ['calibration'] });
       queryClient.setQueryData<CalibrationItems>(['calibration'], (old) => {
         if (!old) return old;
         const items = old.items.map((i) =>
-          i.job_id === jobId
+          i.key === item.key
             ? {
                 ...i,
                 label,
                 note: label ? note ?? i.note : null,
                 location_fit: !label ? null : locationFit !== undefined ? locationFit : i.location_fit,
+                reasons: !label ? [] : reasons !== undefined ? reasons : i.reasons,
               }
             : i
         );

@@ -14,7 +14,9 @@ from typing import Dict, List, Optional, Tuple
 
 from sqlalchemy import func
 
-from src.database.models import CalibrationSample, JobPosting, MatchResult
+from src.database.models import (
+    MATCH_REASONS, CalibrationRepeat, CalibrationSample, JobPosting, MatchResult,
+)
 from src.matching.role_profiles import get_profile, title_matches
 from src.matching.thresholds import get_high_match_threshold
 
@@ -140,10 +142,89 @@ def draw_sample(
 
 
 def reset_sample(db) -> int:
-    """Delete the sample (not the ratings). Returns rows removed."""
+    """Delete the sample and its repeats (not the ratings). Returns sample rows removed."""
+    db.query(CalibrationRepeat).delete()
     removed = db.query(CalibrationSample).delete()
     db.commit()
     return removed
+
+
+# Picked in this order so a few repeats still span the scale: extremes first.
+_REPEAT_ORDER = ("strong_apply", "skip", "apply", "maybe")
+
+
+def add_repeats(db, n: int = 6, seed: Optional[int] = None) -> int:
+    """Re-show `n` jobs rated in earlier batches, among the latest batch's unrated jobs.
+
+    Picked across labels (round robin) so agreement is measured over the whole
+    scale, not just the easy skips. Inserted at random places after the first
+    unrated job, so they aren't recognisable by position. Returns the number
+    added: fewer than `n` when too few earlier jobs are rated. Raises
+    ValueError when there's no later batch, or it already has repeats.
+    """
+    from src.database.models import MatchLabel
+
+    latest = db.query(func.max(CalibrationSample.batch)).scalar()
+    if not latest or latest < 2:
+        raise ValueError("Repeats go in a later batch; extend the sample first")
+    if db.query(CalibrationRepeat).filter(CalibrationRepeat.batch == latest).count():
+        raise ValueError(f"Batch {latest} already has repeats")
+
+    rng = random.Random(seed)
+    already = {r.job_id for r in db.query(CalibrationRepeat.job_id)}
+    by_label: Dict[str, List[int]] = {l: [] for l in _REPEAT_ORDER}
+    rated = (
+        db.query(CalibrationSample.job_id, MatchLabel.label)
+        .join(MatchLabel, MatchLabel.job_id == CalibrationSample.job_id)
+        .filter(CalibrationSample.batch < latest)
+        .order_by(CalibrationSample.position)
+    )
+    for job_id, label in rated:
+        if job_id not in already and label in by_label:
+            by_label[label].append(job_id)
+    for jobs in by_label.values():
+        rng.shuffle(jobs)
+    picks: List[int] = []
+    while len(picks) < n and any(by_label.values()):
+        for label in _REPEAT_ORDER:
+            if by_label[label] and len(picks) < n:
+                picks.append(by_label[label].pop())
+
+    rows = (db.query(CalibrationSample).filter(CalibrationSample.batch == latest)
+            .order_by(CalibrationSample.position).all())
+    labelled = {j for (j,) in db.query(MatchLabel.job_id)
+                .filter(MatchLabel.job_id.in_([r.job_id for r in rows]))}
+    first_open = next((i for i, r in enumerate(rows) if r.job_id not in labelled), len(rows))
+    tail: list = rows[first_open:]
+    for job_id in picks:
+        repeat = CalibrationRepeat(job_id=job_id, batch=latest, position=0)
+        db.add(repeat)
+        tail.insert(rng.randint(0, len(tail)), repeat)
+    base = rows[0].position if rows else 0
+    for i, row in enumerate(rows[:first_open] + tail):
+        row.position = base + i
+    db.commit()
+    logger.info(f"Calibration batch {latest}: {len(picks)} repeats added")
+    return len(picks)
+
+
+def consistency(pairs: List[Tuple[str, str, Optional[str], Optional[str]]]) -> Dict:
+    """Agreement between a first rating and its repeat.
+
+    `pairs` is (first label, repeat label, first location, repeat location).
+    The share rated identically is the ceiling for any scorer; within one
+    level shows whether disagreements are near-misses or reversals.
+    """
+    pairs = [p for p in pairs if p[0] in LABEL_RANK and p[1] in LABEL_RANK]
+    located = [(a, b) for *_, a, b in pairs if a and b]
+    n = len(pairs)
+    return {
+        "n": n,
+        "same_label": round(sum(a == b for a, b, *_ in pairs) / n, 3) if n else None,
+        "within_one": round(sum(abs(LABEL_RANK[a] - LABEL_RANK[b]) <= 1
+                                for a, b, *_ in pairs) / n, 3) if n else None,
+        "same_location": round(sum(a == b for a, b in located) / len(located), 3) if located else None,
+    }
 
 
 # Ordinal value of each label, for "is a better-rated job scored higher?".
@@ -239,14 +320,32 @@ def sample_report(db, batch: Optional[int] = None) -> Dict:
         db.query(CalibrationSample.batch, func.count(CalibrationSample.id))
         .group_by(CalibrationSample.batch).all()
     )
-    rows = (
+    labelled = (
         samples.with_entities(CalibrationSample.score_at_selection, MatchLabel.label,
-                              MatchLabel.location_fit)
+                              MatchLabel.location_fit, MatchLabel.reasons)
         .join(MatchLabel, MatchLabel.job_id == CalibrationSample.job_id)
         .all()
     )
+    rows = [(s, label, loc) for s, label, loc, _ in labelled]
+    # How often each reason was given, per role label.
+    reasons = {r: {} for r in MATCH_REASONS}
+    for _, label, _, given in labelled:
+        for r in given or []:
+            if r in reasons:
+                reasons[r][label] = reasons[r].get(label, 0) + 1
+
+    repeats = db.query(CalibrationRepeat.label, CalibrationRepeat.location_fit,
+                       MatchLabel.label, MatchLabel.location_fit) \
+        .join(MatchLabel, MatchLabel.job_id == CalibrationRepeat.job_id) \
+        .filter(CalibrationRepeat.label.isnot(None))
+    if batch is not None:
+        repeats = repeats.filter(CalibrationRepeat.batch == batch)
+
     threshold = get_high_match_threshold() * 100
     return {
+        "reasons": {r: counts for r, counts in reasons.items() if counts},
+        "consistency": consistency([(first, again, first_loc, again_loc)
+                                    for again, again_loc, first, first_loc in repeats]),
         "batch": batch,
         "batches": batches,
         "sample_size": samples.count(),

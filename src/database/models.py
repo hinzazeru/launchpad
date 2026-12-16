@@ -453,6 +453,10 @@ class ScoreCanaryRun(Base):
 # score with another, never with what the user actually wanted.
 MATCH_LABELS = ("strong_apply", "apply", "maybe", "skip")
 LOCATION_FITS = ("ok", "not_ok")
+# What held a role back. Mirrors the rubric's categories, so each tagged job is a
+# check on one category's score, not just on the total.
+MATCH_REASONS = ("wrong_domain", "too_junior", "too_senior", "wrong_pm_type",
+                 "unmet_requirements", "company", "pay", "contract")
 
 
 class MatchLabel(Base):
@@ -477,6 +481,7 @@ class MatchLabel(Base):
     job_id = Column(Integer, ForeignKey("job_postings.id"), nullable=False, unique=True, index=True)
     label = Column(String(20), nullable=False)  # one of MATCH_LABELS: the role, location aside
     location_fit = Column(String(10), nullable=True)  # one of LOCATION_FITS; NULL = not given
+    reasons = Column(JSON, nullable=True)  # list of MATCH_REASONS; NULL/empty = none given
     note = Column(Text, nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc),
@@ -514,4 +519,28 @@ class CalibrationSample(Base):
     def __repr__(self):
         return (f"<CalibrationSample(job={self.job_id}, stratum='{self.stratum}', "
                 f"score={self.score_at_selection})>")
+
+
+class CalibrationRepeat(Base):
+    """An already-rated job shown again, unmarked, among a later batch.
+
+    How often the user gives the same rating twice is the ceiling on how well
+    any scorer can agree with them. Its own rating is stored here, apart from
+    MatchLabel, so the second answer never overwrites the first. `position`
+    shares CalibrationSample's numbering, which is what interleaves the two.
+    """
+
+    __tablename__ = "calibration_repeats"
+
+    id = Column(Integer, primary_key=True, index=True)
+    job_id = Column(Integer, ForeignKey("job_postings.id"), nullable=False, unique=True, index=True)
+    batch = Column(Integer, nullable=False)  # the batch it is shown in
+    position = Column(Integer, nullable=False)
+    label = Column(String(20), nullable=True)  # NULL until rated again
+    location_fit = Column(String(10), nullable=True)
+    reasons = Column(JSON, nullable=True)
+    note = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    job_posting = relationship("JobPosting")
 
