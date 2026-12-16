@@ -13,7 +13,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
@@ -31,6 +31,8 @@ project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
 
 from backend.routers import jobs, resumes, analysis, search, bullets, analytics, domains, scheduler, admin
+from backend.routers import auth as auth_router
+from backend import auth
 from src.database.db import init_db
 from backend.services.webapp_scheduler import init_scheduler, shutdown_scheduler
 
@@ -50,6 +52,33 @@ app = FastAPI(
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SlowAPIMiddleware)
+
+
+# Authentication gate. Registered after SlowAPI so it runs first (Starlette runs
+# the last-added middleware outermost); CORS below wraps it so dev 401s still
+# carry CORS headers. One middleware rather than a per-router Depends means a
+# route added later is protected without anyone remembering to opt in.
+@app.middleware("http")
+async def require_auth(request: Request, call_next):
+    if not auth.is_gated(request.url.path):
+        return await call_next(request)
+
+    mode = auth.auth_mode(auth.app_password(), auth.session_secret(), auth.is_production())
+    if mode == auth.DISABLED:
+        return await call_next(request)
+    if mode == auth.MISCONFIGURED:
+        # Fail closed: never serve data because a variable went missing.
+        return JSONResponse(status_code=503, content={"detail": "Authentication is not configured"})
+
+    import time
+    if auth.verify_session_token(
+        request.cookies.get(auth.SESSION_COOKIE), auth.session_secret(), int(time.time())
+    ) or auth.secrets_match(
+        auth.bearer_token(request.headers.get("authorization")), auth.admin_token()
+    ):
+        return await call_next(request)
+    return JSONResponse(status_code=401, content={"detail": "Not authenticated"})
+
 
 # CORS middleware for React frontend (only needed in dev mode)
 if not PRODUCTION:
@@ -75,6 +104,7 @@ app.include_router(analytics.router, prefix="/api/analytics", tags=["analytics"]
 app.include_router(domains.router, prefix="/api/domains", tags=["domains"])
 app.include_router(scheduler.router, prefix="/api/scheduler", tags=["scheduler"])
 app.include_router(admin.router, prefix="/api/admin", tags=["admin"])
+app.include_router(auth_router.router, prefix="/api/auth", tags=["auth"])
 
 
 # ============================================================================
@@ -96,6 +126,15 @@ async def _idle_model_unloader():
 async def startup_event():
     """Initialize services on application startup."""
     logger = logging.getLogger(__name__)
+
+    auth_state = auth.auth_mode(auth.app_password(), auth.session_secret(), auth.is_production())
+    if auth_state == auth.ENFORCED:
+        logger.info("Authentication: enforced")
+    elif auth_state == auth.DISABLED:
+        logger.warning("Authentication: DISABLED (no APP_PASSWORD/SESSION_SECRET; dev only)")
+    else:
+        logger.error("Authentication: MISCONFIGURED; API returns 503 until "
+                     "APP_PASSWORD and SESSION_SECRET are both set")
 
     # Run pending database migrations before any ORM queries
     try:

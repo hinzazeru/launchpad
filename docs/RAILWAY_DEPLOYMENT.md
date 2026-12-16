@@ -43,7 +43,9 @@ All secrets are configured as Railway env vars. The app's `src/config.py` checks
 | `SHEETS_ENABLED` | `false` (OAuth tokens not available on Railway) |
 | `JOB_PROVIDER` | `auto` |
 | `SCHEDULING_ENABLED` | `false` — legacy Telegram-JobQueue scheduler only. The web-app scheduler (scheduled searches, score canary, weekly digest) ignores it and is controlled per schedule by `ScheduledSearch.enabled` |
-| `ADMIN_TOKEN` | Bearer token for `/api/admin/*`; unset means every admin call gets 401 |
+| `ADMIN_TOKEN` | Bearer token for `/api/admin/*`; also accepted on every other API route, for scripts |
+| `APP_PASSWORD` | Web app login password. Required in production: without it (and `SESSION_SECRET`) the API returns 503 |
+| `SESSION_SECRET` | Signs session cookies (`openssl rand -hex 32`). Changing it logs every session out |
 | `PRODUCTION` | `true` |
 
 ### Adding New Variables

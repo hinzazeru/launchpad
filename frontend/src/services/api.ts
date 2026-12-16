@@ -2,6 +2,8 @@
  * API client service for communicating with the FastAPI backend.
  */
 
+import { notifyIfUnauthorized } from './auth';
+
 const API_BASE = '/api';
 
 // Types matching backend Pydantic models
@@ -778,6 +780,7 @@ class ApiClient {
       ...options,
     });
 
+    notifyIfUnauthorized(response);
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: 'Unknown error' }));
       throw new Error(error.detail || `HTTP ${response.status}`);
@@ -861,6 +864,7 @@ class ApiClient {
       body: formData,
     });
 
+    notifyIfUnauthorized(response);
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: 'Upload failed' }));
       throw new Error(error.detail || `HTTP ${response.status}`);
@@ -1172,6 +1176,7 @@ class ApiClient {
       signal,
     });
 
+    notifyIfUnauthorized(response);
     if (!response.ok) {
       const error = await response.json().catch(() => ({ detail: 'Search failed' }));
       throw new Error(error.detail || `HTTP ${response.status}`);

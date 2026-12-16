@@ -1,8 +1,10 @@
 import { Link, useLocation } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Target, FolderOpen, Search, Briefcase, BarChart2, Settings } from 'lucide-react';
+import { Target, FolderOpen, Search, Briefcase, BarChart2, Settings, LogOut } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ModeToggle } from '@/components/mode-toggle';
+import { Button } from '@/components/ui/button';
+import { useAuth } from '@/hooks/use-auth';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -10,6 +12,20 @@ interface LayoutProps {
 
 export function Layout({ children }: LayoutProps) {
   const location = useLocation();
+  const { authEnabled, logout } = useAuth();
+
+  const logoutButton = authEnabled && (
+    <Button
+      variant="ghost"
+      size="icon"
+      onClick={logout}
+      className="rounded-full transition-colors hover:bg-muted"
+      title="Log out"
+    >
+      <LogOut className="h-[1.2rem] w-[1.2rem]" />
+      <span className="sr-only">Log out</span>
+    </Button>
+  );
 
   const navItems = [
     { path: '/',          label: 'Get Jobs',       shortLabel: 'Jobs',      icon: Search    },
@@ -51,11 +67,13 @@ export function Layout({ children }: LayoutProps) {
                 ))}
               </nav>
               <ModeToggle />
+              {logoutButton}
             </div>
 
             {/* Mobile: theme toggle only — nav lives at the bottom */}
-            <div className="sm:hidden">
+            <div className="sm:hidden flex items-center">
               <ModeToggle />
+              {logoutButton}
             </div>
           </div>
         </div>

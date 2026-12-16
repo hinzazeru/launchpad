@@ -45,6 +45,10 @@ ENV_OVERRIDES: Dict[str, str] = {
     "notifications.weekly_digest.send_time": "WEEKLY_DIGEST_SEND_TIME",
     "scheduling.enabled": "SCHEDULING_ENABLED",
     "admin.token": "ADMIN_TOKEN",
+    # Web app login. backend/auth.py reads these raw from the environment, since
+    # untyped Config.get() would coerce a numeric password to int.
+    "auth.password": "APP_PASSWORD",
+    "auth.session_secret": "SESSION_SECRET",
     "gemini.rate_limit.min_interval_ms": "GEMINI_RATE_LIMIT_MIN_INTERVAL_MS",
     "gemini.rate_limit.thinking_min_interval_ms": "GEMINI_RATE_LIMIT_THINKING_MIN_INTERVAL_MS",
     "gemini.rate_limit.max_retries": "GEMINI_RATE_LIMIT_MAX_RETRIES",

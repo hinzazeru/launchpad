@@ -300,3 +300,11 @@ performance:
   retention_days: 90  # How long to keep detailed metrics
   cleanup_batch_size: 1000
 
+
+# Web app login (single user). Production refuses to serve the API (503) unless
+# BOTH are set; locally, leaving both unset disables login. Prefer the env vars
+# APP_PASSWORD / SESSION_SECRET on Railway (set with `railway variable set --stdin`).
+auth:
+  password: ""         # APP_PASSWORD - the login password
+  session_secret: ""   # SESSION_SECRET - signs session cookies; `openssl rand -hex 32`.
+                       # Changing it logs every session out.

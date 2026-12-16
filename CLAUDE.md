@@ -28,7 +28,9 @@ src/
 ├── services/
 │   └── performance_logger.py # Metric tracking for backend operations
 backend/
+├── auth.py                  # Single-user login: session tokens, auth mode, gated paths
 ├── routers/
+│   ├── auth.py              # /api/auth/login, /session, /logout
 │   ├── bullets.py           # Saved AI bullets management
 │   ├── analysis.py          # AI Analysis endpoints
 │   ├── analytics.py         # Performance summaries
@@ -94,6 +96,12 @@ frontend/src/
 16. **Greenhouse Provider Was Removed**: A Greenhouse job-board provider was built and measured on 2026-09-19 (59% overlap with Bright Data, 2 net-new Canadian PM roles/week against a go threshold of 10), shelved, then deleted on 2026-12-16. Bright Data is the only job source. If a second source is ever needed, the provider, company-name canonicalizer and yield spike are recoverable from git history (last present at `60cf891`) — re-measure before reviving.
 
 17. **Railway Deployment**: The app is deployed on Railway at `https://YOUR_APP.up.railway.app`. Uses a multi-stage Dockerfile (Node frontend build + Python deps; no ML/PyTorch). PostgreSQL replaces SQLite in production. Railway sets `PORT` dynamically; the Dockerfile CMD uses `${PORT:-8000}`.
+
+18. **Web App Authentication (single user)**: Every `/api/*` route plus `/docs`, `/redoc` and `/openapi.json` sits behind one middleware in `backend/main.py` (`require_auth`), so new routes are protected without opting in. Credentials accepted: a session cookie from `POST /api/auth/login` (password = `APP_PASSWORD`, cookie HMAC-signed with `SESSION_SECRET`, 30 days, `HttpOnly` + `SameSite=Strict`), or `Authorization: Bearer <ADMIN_TOKEN>` for scripts. Open paths: `/api/health` (Railway healthcheck) and `/api/auth/*`. `/api/admin/*` additionally keeps its own bearer check.
+    - **Fails closed**: in production, missing `APP_PASSWORD` or `SESSION_SECRET` → 503 on every gated path, never open. Locally, leaving both unset disables auth (tests and dev unchanged); setting only one is always an error.
+    - **Read secrets via `backend/auth.py`, not `Config.get()`**: untyped `get()` coerces a numeric password to int and `"true"` to bool.
+    - **Rotate**: change `APP_PASSWORD` to change the password; change `SESSION_SECRET` to log out every session (sessions are stateless, so logout only clears one browser's cookie).
+    - Added 2026-12-16 after finding the API fully public: resumes, matches and paid search triggers were reachable by anyone with the URL.
 
 ## Common Tasks
 
@@ -208,6 +216,7 @@ When modifying features, these files often need synchronized updates:
 | AI match insights UI | `api.ts` (types), `JobMatches.tsx`, `Dashboard.tsx` |
 | Database schema | `models.py`, `crud.py`, may need migration |
 | Job enrichment pipeline | `enrichment.py`, `brightdata_provider.py` |
+| Web app auth | `backend/auth.py`, `backend/routers/auth.py`, `backend/main.py` (`require_auth`), `frontend/src/components/AuthGate.tsx`, `frontend/src/services/auth.ts`, `.claude/skills/health-check/SKILL.md` |
 
 ## Deployment
 

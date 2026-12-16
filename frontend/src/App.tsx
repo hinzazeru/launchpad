@@ -9,11 +9,13 @@ import { Settings } from '@/pages/Settings';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ToastProvider } from '@/components/ui/toast';
 import { SearchStatusIndicator } from '@/components/SearchStatusIndicator';
+import { AuthGate } from '@/components/AuthGate';
 
 function App() {
   return (
     <ErrorBoundary>
       <ToastProvider>
+        <AuthGate>
         <BrowserRouter>
           <Layout>
             <ErrorBoundary>
@@ -29,6 +31,7 @@ function App() {
           </Layout>
           <SearchStatusIndicator />
         </BrowserRouter>
+        </AuthGate>
       </ToastProvider>
     </ErrorBoundary>
   );
