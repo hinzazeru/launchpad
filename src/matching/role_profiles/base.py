@@ -25,5 +25,13 @@ class RoleProfile:
     title_include: List[str] = field(default_factory=list)
     title_exclude: List[str] = field(default_factory=list)
 
+    # Exclude terms that usually name a team or scope rather than the person's
+    # job ("Product Manager, Developer Platform", "PM - Delivery Architecture").
+    # They exclude a title only when it carries none of title_strong, phrases
+    # unambiguous enough that the title is this role whatever else it says.
+    # title_exclude terms always win.
+    title_soft_exclude: List[str] = field(default_factory=list)
+    title_strong: List[str] = field(default_factory=list)
+
     # Reserved for later phases; unused today.
     match_framing: str = ""

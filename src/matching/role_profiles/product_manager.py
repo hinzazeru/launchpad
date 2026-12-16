@@ -50,9 +50,6 @@ _TITLE_EXCLUDE = [
     "fullstack",
     "full stack",
     "devops",
-    "architect",
-    "developer",
-    "data engineer",
     "ml engineer",
     "machine learning engineer",
     "qa engineer",
@@ -65,9 +62,36 @@ _TITLE_EXCLUDE = [
     "data scientist",
 ]
 
+# Substrings that drop real PM roles when they name the team rather than the
+# job. Measured 2026-12-16 across all 8,879 stored postings: 39 titles with an
+# unambiguous PM phrase were excluded, 37 of them by these three ("Senior
+# Product Manager, Developer Experience", "Principal Product Manager - ...
+# Delivery Architecture" -- "architect" matches inside "architecture",
+# "Principal Product Manager -Data Engineering"). Idea from tolara-atlas's
+# PM classifier; "software engineer" stays a hard exclude because a title that
+# says it ("Senior Software Engineering Manager - AWS Product Owner") is an
+# engineering role.
+_TITLE_SOFT_EXCLUDE = [
+    "architect",
+    "developer",
+    "data engineer",
+]
+
+# A title containing one of these is a PM role no matter which soft exclude
+# term it also carries.
+_TITLE_STRONG = [
+    "product manager",
+    "product mgr",
+    "product owner",
+    "product director",
+    "chief product officer",
+]
+
 PROFILE = RoleProfile(
     id="product_manager",
     display_name="Product Manager",
     title_include=_TITLE_INCLUDE,
     title_exclude=_TITLE_EXCLUDE,
+    title_soft_exclude=_TITLE_SOFT_EXCLUDE,
+    title_strong=_TITLE_STRONG,
 )

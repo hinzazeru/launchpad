@@ -114,11 +114,27 @@ def title_filter_terms(profile: RoleProfile) -> tuple:
     )
 
 
+def title_override_terms(profile: RoleProfile) -> tuple:
+    """(soft_exclude, strong) terms, normalized like title_filter_terms.
+
+    A soft exclude term drops a title only when none of the strong terms is
+    present. Kept separate from title_filter_terms so its (include, exclude)
+    contract is unchanged.
+    """
+    return (
+        [t.lower().strip() for t in profile.title_soft_exclude if t and t.strip()],
+        [t.lower().strip() for t in profile.title_strong if t and t.strip()],
+    )
+
+
 def title_matches(title: Optional[str], profile: RoleProfile) -> bool:
     """Python-side equivalent of the SQL filter, for tests and verification."""
     include, exclude = title_filter_terms(profile)
+    soft_exclude, strong = title_override_terms(profile)
     t = (title or "").lower()
     if any(x in t for x in exclude):
+        return False
+    if any(x in t for x in soft_exclude) and not any(s in t for s in strong):
         return False
     if not include:
         return True
@@ -135,5 +151,6 @@ __all__ = [
     "resolve_profile",
     "normalize_title",
     "title_filter_terms",
+    "title_override_terms",
     "title_matches",
 ]

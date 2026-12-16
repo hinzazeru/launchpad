@@ -23,7 +23,12 @@ from typing import Optional
 from sqlalchemy import and_, not_, or_
 
 from src.database.models import JobPosting
-from src.matching.role_profiles import RoleProfile, resolve_profile, title_filter_terms
+from src.matching.role_profiles import (
+    RoleProfile,
+    resolve_profile,
+    title_filter_terms,
+    title_override_terms,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -53,11 +58,19 @@ def apply_title_filter(
         )
         return query.filter(JobPosting.title.ilike(f"%{keyword}%")), profile
 
-    conditions = [or_(*[JobPosting.title.ilike(f"%{t}%") for t in include])]
+    soft_exclude, strong = title_override_terms(profile)
+
+    def any_of(terms):
+        return or_(*[JobPosting.title.ilike(f"%{t}%") for t in terms])
+
+    conditions = [any_of(include)]
     if exclude:
-        conditions.append(
-            not_(or_(*[JobPosting.title.ilike(f"%{t}%") for t in exclude]))
-        )
+        conditions.append(not_(any_of(exclude)))
+    if soft_exclude:
+        # A soft term ("developer", "architect") usually names the team, not
+        # the job, so a strong PM phrase in the same title overrides it.
+        soft = not_(any_of(soft_exclude))
+        conditions.append(or_(soft, any_of(strong)) if strong else soft)
 
     logger.info(
         f"Title filter: profile '{profile.id}' "

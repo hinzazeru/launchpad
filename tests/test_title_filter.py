@@ -123,3 +123,88 @@ def test_apply_title_filter_uses_vocabulary_for_pm():
     q, profile = apply_title_filter(FakeQuery(), "Senior Product Manager")
     assert profile.id == "product_manager"
     assert len(q.filters) == 1  # one and_() wrapping include-OR and exclude-NOT
+
+
+# --- strong PM phrases override soft excludes ----------------------------------
+# Measured 2026-12-16 over all 8,879 stored postings: 39 titles carrying an
+# unambiguous PM phrase were dropped by an exclude substring, 37 of them by
+# "developer", "architect" (inside "architecture") or "data engineer" naming the
+# team or scope rather than the job.
+
+REAL_PM_TITLES_PREVIOUSLY_DROPPED = [
+    "Senior Product Manager, Developer Experience",
+    "Principal Product Manager, Gen AI Developer Tools",
+    "Lead Product Manager - AI Developer Platform",
+    "Senior Product Manager - SDK's, Developer Platform & Documentation",
+    "Group PM / Principal Product Manager, AI Developer Tools",
+    "Principal Product Manager - Performance Solutions Delivery Architecture",
+    "Lead Technical Product Manager, Enterprise Architecture",
+    "Senior Product Manager - Architecture, Engineering & Construction Industry",
+    "Principal Product Manager -Data Engineering",
+]
+
+
+@pytest.mark.parametrize("title", REAL_PM_TITLES_PREVIOUSLY_DROPPED)
+def test_strong_phrase_overrides_soft_exclude(title):
+    assert title_matches(title, PM), f"should match: {title}"
+
+
+@pytest.mark.parametrize("title", [
+    "Senior Developer Advocate",                  # soft term, no PM phrase at all
+    "Solutions Architect, Product",               # include hit ("product") is weak
+    "Developer Relations Lead, Product Platform", # "product lead" is not a strong phrase
+    "Senior Data Engineer, Product Analytics",
+])
+def test_soft_exclude_still_applies_without_strong_phrase(title):
+    assert not title_matches(title, PM), f"should NOT match: {title}"
+
+
+@pytest.mark.parametrize("title", [
+    # Hard excludes name the person's function, so they win over a PM phrase.
+    "Senior Software Engineering Manager - AWS Product Owner",
+    "Product Manager / Software Engineer",
+    "Product Marketing Manager",
+])
+def test_hard_exclude_beats_strong_phrase(title):
+    assert not title_matches(title, PM), f"should NOT match: {title}"
+
+
+def test_sql_filter_agrees_with_python_mirror():
+    """Runs the real SQL against SQLite; title_matches must give the same answer.
+
+    The two implementations are kept in step by hand, so this is what stops
+    them drifting apart.
+    """
+    from datetime import datetime
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from src.database.db import Base
+    from src.database.models import JobPosting
+    from src.matching.title_filter import apply_title_filter
+
+    titles = REAL_PM_TITLES_PREVIOUSLY_DROPPED + [
+        "Senior Product Manager",
+        "Senior Developer Advocate",
+        "Solutions Architect, Product",
+        "Senior Software Engineering Manager - AWS Product Owner",
+        "Product Manager / Software Engineer",
+        "Product Marketing Manager",
+        "Senior Product Designer (Audiences & Data Hub)",
+        "Head of Product",
+    ]
+    engine = create_engine("sqlite:///:memory:")
+    Base.metadata.create_all(engine)
+    session = sessionmaker(bind=engine)()
+    for i, t in enumerate(titles):
+        session.add(JobPosting(title=t, company=f"Co{i}", posting_date=datetime(2026, 12, 1)))
+    session.commit()
+
+    query, profile = apply_title_filter(session.query(JobPosting), "Senior Product Manager")
+    via_sql = {j.title for j in query.all()}
+    via_python = {t for t in titles if title_matches(t, profile)}
+    session.close()
+
+    assert via_sql == via_python
+    assert set(REAL_PM_TITLES_PREVIOUSLY_DROPPED) <= via_sql
