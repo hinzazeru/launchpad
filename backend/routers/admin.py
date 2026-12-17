@@ -6,21 +6,70 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy import cast, String, func
 
-from src.config import get_config
+from pathlib import Path
+from typing import Optional
+
 from src.database.db import SessionLocal
-from src.database.models import JobPosting, MatchResult, Resume
+from src.database.models import JobPosting, MatchResult, Resume, ScheduledSearch
 from src.matching.skill_extractor import extract_salary_from_description
+from backend.auth import admin_token, secrets_match
 from backend.limiter import limiter
+from backend.routers.analytics import clear_cache as clear_analytics_cache
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 _bearer = HTTPBearer(auto_error=False)
 
+RESUME_LIBRARY_DIR = Path(__file__).resolve().parent.parent.parent / "data" / "resumes"
+
+
+def _scheduled_rubric_profile(db) -> Optional[dict]:
+    """The rubric profile scheduled runs send, built from their resume file.
+
+    The stored Resume row has no summary and no companies, so scoring it as-is
+    judges a thinner candidate than live search does. The file comes from the
+    most recently run enabled schedule; None when there isn't one.
+    """
+    from src.matching.rubric_prompt import rubric_profile
+    from src.resume.parser import ResumeParser
+
+    schedule = (
+        db.query(ScheduledSearch)
+        .filter(ScheduledSearch.enabled.is_(True))
+        .order_by(ScheduledSearch.last_run_at.desc().nullslast())
+        .first()
+    )
+    if not schedule:
+        logger.warning("rematch: no enabled schedule; scoring the stored resume row as-is")
+        return None
+    library = RESUME_LIBRARY_DIR.resolve()
+    path = (library / schedule.resume_filename).resolve()
+    if library not in path.parents or not path.is_file():
+        logger.warning(f"rematch: resume {schedule.resume_filename!r} not found; scoring the stored row as-is")
+        return None
+    parsed = ResumeParser().parse_auto(path.read_text(encoding="utf-8"))
+    return rubric_profile(parsed)
+
+
+def _rematch_and_save(db, matcher, resume: Resume, job: JobPosting, profile: Optional[dict]) -> dict:
+    """Match one job and save it as the job's newest MatchResult row.
+
+    A new row rather than an edit of an old one: the Matches list shows each
+    job's newest row, and saving through the matcher records the engine
+    version and the rubric breakdown.
+    """
+    if profile:
+        resume.rubric_profile = profile
+    result = {**matcher.match_job(resume, job), "job_id": job.id}
+    matcher.save_match_results(db_session=db, resume_id=resume.id, match_results=[result])
+    db.commit()
+    clear_analytics_cache()
+    return result
+
 
 def _require_admin(credentials: HTTPAuthorizationCredentials = Depends(_bearer)):
-    token = get_config().get("admin.token")
-    if not token or not credentials or credentials.credentials != token:
+    if not credentials or not secrets_match(credentials.credentials, admin_token()):
         raise HTTPException(status_code=401, detail="Unauthorized")
 
 
@@ -60,7 +109,7 @@ def backfill_salary(request: Request):
 @router.post("/rematch-job/{job_id}", dependencies=[Depends(_require_admin)])
 @limiter.limit("10/minute")
 def rematch_job(request: Request, job_id: int):
-    """Re-run Gemini matching for a specific job and update the stored result."""
+    """Re-run Gemini matching for a specific job and save it as the job's newest result."""
     from backend.services.matcher_service import get_job_matcher
     from src.matching.engine import GeminiUnavailableError
 
@@ -80,7 +129,7 @@ def rematch_job(request: Request, job_id: int):
 
         try:
             matcher = get_job_matcher()
-            result = matcher.match_job(resume, job)
+            result = _rematch_and_save(db, matcher, resume, job, _scheduled_rubric_profile(db))
         except GeminiUnavailableError as e:
             # Matching is Gemini-only — leave the existing result unchanged and
             # signal that the caller should retry later.
@@ -88,24 +137,6 @@ def rematch_job(request: Request, job_id: int):
                 status_code=503,
                 detail=f"Gemini matching unavailable — retry later: {e}",
             )
-
-        # Update the stored match result with fresh Gemini data
-        match_record.match_score = result.get("overall_score", 0) * 100
-        match_record.matching_skills = result.get("matching_skills", [])
-        match_record.ai_match_score = result.get("ai_match_score")
-        match_record.skills_score = result.get("ai_skills_score")
-        match_record.experience_score = result.get("ai_experience_score")
-        match_record.seniority_fit = result.get("ai_seniority_fit")
-        match_record.domain_score = result.get("ai_domain_score")
-        match_record.ai_strengths = result.get("ai_strengths")
-        match_record.ai_concerns = result.get("ai_concerns")
-        match_record.ai_recommendations = result.get("ai_recommendations")
-        match_record.skill_matches = result.get("skill_matches")
-        match_record.skill_gaps_detailed = result.get("skill_gaps_detailed")
-        match_record.match_confidence = result.get("match_confidence")
-        match_record.match_engine = "gemini"
-
-        db.commit()
 
         gaps = result.get("skill_gaps_detailed") or []
         matched = result.get("matching_skills") or []
@@ -133,6 +164,12 @@ def _do_rematch(label: str, job_ids: list):
         logger.error(f"{label}: aborted — Gemini matching unavailable: {e}")
         return
 
+    db = SessionLocal()
+    try:
+        profile = _scheduled_rubric_profile(db)
+    finally:
+        db.close()
+
     updated, skipped, failed = 0, 0, 0
 
     for job_id in job_ids:
@@ -145,23 +182,7 @@ def _do_rematch(label: str, job_ids: list):
                 skipped += 1
                 continue
 
-            result = matcher.match_job(resume, job)
-
-            match_record.match_score = result.get("overall_score", 0) * 100
-            match_record.matching_skills = result.get("matching_skills", [])
-            match_record.ai_match_score = result.get("ai_match_score")
-            match_record.skills_score = result.get("ai_skills_score")
-            match_record.experience_score = result.get("ai_experience_score")
-            match_record.seniority_fit = result.get("ai_seniority_fit")
-            match_record.domain_score = result.get("ai_domain_score")
-            match_record.ai_strengths = result.get("ai_strengths")
-            match_record.ai_concerns = result.get("ai_concerns")
-            match_record.ai_recommendations = result.get("ai_recommendations")
-            match_record.skill_matches = result.get("skill_matches")
-            match_record.skill_gaps_detailed = result.get("skill_gaps_detailed")
-            match_record.match_confidence = result.get("match_confidence")
-            match_record.match_engine = "gemini"
-            db.commit()
+            _rematch_and_save(db, matcher, resume, job, profile)
             updated += 1
             logger.info(f"{label}: updated job {job_id} ({job.title} @ {job.company})")
         except Exception as e:

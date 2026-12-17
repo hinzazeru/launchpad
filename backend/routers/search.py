@@ -28,6 +28,7 @@ from src.integrations.gemini_client import get_gemini_reranker
 from backend.services.matcher_service import get_job_matcher
 from src.resume.parser import ResumeParser
 from backend.limiter import limiter
+from backend.routers.analytics import clear_cache as clear_analytics_cache
 
 logger = logging.getLogger(__name__)
 
@@ -695,6 +696,7 @@ async def search_jobs(request: Request, job_req: JobSearchRequest):
                             match_results=matches
                         )
                         db_session.commit()
+                        clear_analytics_cache()  # dashboard shows this run, not a cached one
                         logger.info(f"Saved {len(matches)} matches to database")
                     except Exception as save_error:
                         logger.warning(f"Failed to save matches: {save_error}")
@@ -1553,6 +1555,7 @@ async def _execute_search_job_async(search_id: str):
                             match_results=matches
                         )
                         db_session.commit()
+                        clear_analytics_cache()  # dashboard shows this run, not a cached one
                     except Exception as save_error:
                         logger.warning(f"Failed to save matches: {save_error}")
                         db_session.rollback()

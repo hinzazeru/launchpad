@@ -18,6 +18,7 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 from sqlalchemy.orm import Session
 
+from backend.routers.analytics import clear_cache as clear_analytics_cache
 from src.database.db import SessionLocal
 from src.database.models import ScheduledSearch, SearchPerformance
 from src.matching.engine import GeminiUnavailableError
@@ -642,6 +643,7 @@ class WebAppScheduler:
                             match_results=matches
                         )
                         db.commit()
+                        clear_analytics_cache()  # dashboard shows this run, not a cached one
                     except Exception as e:
                         logger.warning(f"Failed to save matches: {e}")
                         db.rollback()

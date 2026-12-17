@@ -1,7 +1,7 @@
 """Tests for admin rematch endpoints and _do_rematch background worker.
 
 Covers:
-- rematch_job (single job): success (Gemini), skip (NLP), 404 cases, auth
+- rematch_job (single job): saves a new row, 503 on Gemini failure, 404 cases, auth
 - _do_rematch (bulk worker): success, skip, missing records, exception-then-continue
 - rematch_stale: queues stale jobs, none_found when empty
 - rematch_by_gap: queues jobs by skill gap, none_found when no match
@@ -77,8 +77,7 @@ def client(Session):
     app.include_router(admin_module.router, prefix="/api/admin")
 
     with patch("backend.routers.admin.SessionLocal", Session), \
-         patch("backend.routers.admin.get_config") as mock_cfg:
-        mock_cfg.return_value.get.return_value = ADMIN_TOKEN
+         patch("backend.routers.admin.admin_token", return_value=ADMIN_TOKEN):
         yield TestClient(app)
 
 
@@ -126,11 +125,19 @@ def make_match(session, job_id, resume_id, match_score=60.0, engine="nlp",
     return match
 
 
+def saved_results(mock_matcher):
+    """The match results each save_match_results call was given, flattened."""
+    return [r for call in mock_matcher.save_match_results.call_args_list
+            for r in call.kwargs["match_results"]]
+
+
 # ── rematch_job endpoint tests ────────────────────────────────────────────────
 
 class TestRematchJobEndpoint:
 
-    def test_success_updates_match_score_and_matching_skills(self, client, db):
+    def test_success_saves_a_new_row_and_leaves_the_old_one(self, client, db):
+        # A new row, not an edit: the Matches list shows each job's newest row,
+        # so editing an older one never showed up once a job had been re-matched.
         resume = make_resume(db)
         job = make_job(db)
         match = make_match(db, job.id, resume.id)
@@ -150,36 +157,10 @@ class TestRematchJobEndpoint:
         assert data["matching_skills"] == ["Python", "SQL", "AWS"]
         assert "React" in data["skill_gaps"]
 
-        # Verify DB was updated
+        assert saved_results(mock_matcher) == [{**GEMINI_RESULT, "job_id": job.id}]
+        assert mock_matcher.save_match_results.call_args.kwargs["resume_id"] == resume.id
         db.refresh(match)
-        assert match.match_score == pytest.approx(87.0)
-        assert match.matching_skills == ["Python", "SQL", "AWS"]
-        assert match.ai_match_score == 87.0
-        assert match.match_engine == "gemini"
-
-    def test_success_updates_all_ai_fields(self, client, db):
-        resume = make_resume(db)
-        job = make_job(db)
-        match = make_match(db, job.id, resume.id)
-        db.commit()
-
-        mock_matcher = MagicMock()
-        mock_matcher.match_job.return_value = GEMINI_RESULT
-
-        with patch("backend.services.matcher_service.get_job_matcher", return_value=mock_matcher):
-            client.post(f"/api/admin/rematch-job/{job.id}", headers=auth_headers())
-
-        db.refresh(match)
-        assert match.skills_score == 90.0
-        assert match.experience_score == 85.0
-        assert match.seniority_fit == 80.0
-        assert match.domain_score == 75.0
-        assert match.ai_strengths == ["Strong backend"]
-        assert match.ai_concerns == ["No React"]
-        assert match.ai_recommendations == ["Highlight Python"]
-        assert match.match_confidence == 0.9
-        assert len(match.skill_matches) == 1
-        assert len(match.skill_gaps_detailed) == 1
+        assert match.match_score == 60.0
 
     def test_returns_503_when_gemini_unavailable_db_unchanged(self, client, db):
         from src.matching.engine import GeminiUnavailableError
@@ -246,7 +227,7 @@ class TestRematchJobEndpoint:
 
 class TestDoRematchWorker:
 
-    def test_updates_match_score_and_matching_skills(self, Session, db):
+    def test_saves_a_new_row_per_job(self, Session, db):
         resume = make_resume(db)
         job = make_job(db)
         match = make_match(db, job.id, resume.id)
@@ -259,34 +240,9 @@ class TestDoRematchWorker:
              patch("backend.services.matcher_service.get_job_matcher", return_value=mock_matcher):
             _do_rematch("test", [job.id])
 
+        assert saved_results(mock_matcher) == [{**GEMINI_RESULT, "job_id": job.id}]
         db.refresh(match)
-        assert match.match_score == pytest.approx(87.0)
-        assert match.matching_skills == ["Python", "SQL", "AWS"]
-        assert match.match_engine == "gemini"
-        assert match.ai_match_score == 87.0
-
-    def test_updates_all_ai_fields(self, Session, db):
-        resume = make_resume(db)
-        job = make_job(db)
-        match = make_match(db, job.id, resume.id)
-        db.commit()
-
-        mock_matcher = MagicMock()
-        mock_matcher.match_job.return_value = GEMINI_RESULT
-
-        with patch("backend.routers.admin.SessionLocal", Session), \
-             patch("backend.services.matcher_service.get_job_matcher", return_value=mock_matcher):
-            _do_rematch("test", [job.id])
-
-        db.refresh(match)
-        assert match.skills_score == 90.0
-        assert match.experience_score == 85.0
-        assert match.seniority_fit == 80.0
-        assert match.domain_score == 75.0
-        assert match.ai_strengths == ["Strong backend"]
-        assert match.ai_concerns == ["No React"]
-        assert match.ai_recommendations == ["Highlight Python"]
-        assert match.match_confidence == 0.9
+        assert match.match_score == 60.0
 
     def test_gemini_failure_leaves_score_unchanged(self, Session, db):
         from src.matching.engine import GeminiUnavailableError
@@ -341,10 +297,7 @@ class TestDoRematchWorker:
              patch("backend.services.matcher_service.get_job_matcher", return_value=mock_matcher):
             _do_rematch("test", [job1.id, job2.id])
 
-        db.refresh(match1)
-        db.refresh(match2)
-        assert match1.match_score == 60.0          # failed, score unchanged
-        assert match2.match_score == pytest.approx(87.0)  # succeeded
+        assert [r["job_id"] for r in saved_results(mock_matcher)] == [job2.id]  # job1 failed
 
     def test_processes_multiple_jobs(self, Session, db):
         resume = make_resume(db)
@@ -361,11 +314,7 @@ class TestDoRematchWorker:
              patch("backend.services.matcher_service.get_job_matcher", return_value=mock_matcher):
             _do_rematch("test", [job1.id, job2.id])
 
-        db.refresh(match1)
-        db.refresh(match2)
-        assert match1.match_score == pytest.approx(87.0)
-        assert match2.match_score == pytest.approx(87.0)
-        assert mock_matcher.match_job.call_count == 2
+        assert [r["job_id"] for r in saved_results(mock_matcher)] == [job1.id, job2.id]
 
 
 # ── rematch_stale endpoint tests ──────────────────────────────────────────────

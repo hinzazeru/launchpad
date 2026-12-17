@@ -22,6 +22,7 @@ import time
 
 from src.database.db import get_db
 from src.database.models import JobPosting, MatchResult, SearchPerformance, APICallMetric, ScheduledSearch
+from src.matching.thresholds import get_high_match_threshold
 from src.utils.salary import parse_salary_string, classify_country
 from backend.limiter import limiter
 from src.analysis.seniority_tiers import (
@@ -58,6 +59,13 @@ def _set_cached(key: str, value):
     """Set value in cache with current timestamp (thread-safe)."""
     with _cache_lock:
         _cache[key] = (value, time.time())
+
+
+def clear_cache():
+    """Drop every cached value. Called after a search or scheduled run saves
+    matches, so the dashboard doesn't show the previous run for up to an hour."""
+    with _cache_lock:
+        _cache.clear()
 
 
 # --- Response Models ---
@@ -233,9 +241,12 @@ async def get_summary(request: Request, session: Session = Depends(get_db)):
 
     Returns:
     - total_jobs: Total number of jobs scanned
-    - high_matches: Jobs with match score > 70%
+    - high_matches: Jobs whose newest match clears the alert threshold
     - ai_analysed: Jobs re-ranked by Gemini
-    - avg_score: Average match score
+    - avg_score: Average of each job's newest match score
+
+    Only each job's newest MatchResult counts: re-matched jobs keep their older
+    rows, which may be on the pre-rubric scale.
     """
     cached = _get_cached("summary")
     if cached:
@@ -243,11 +254,15 @@ async def get_summary(request: Request, session: Session = Depends(get_db)):
 
     total_jobs = session.query(JobPosting).count()
 
-    high_matches = (
-        session.query(MatchResult)
-        .filter(MatchResult.match_score > 70)
-        .count()
+    newest_ids = (
+        session.query(func.max(MatchResult.id))
+        .group_by(MatchResult.job_id)
+        .scalar_subquery()
     )
+    newest = session.query(MatchResult).filter(MatchResult.id.in_(newest_ids))
+
+    high_threshold = get_high_match_threshold() * 100
+    high_matches = newest.filter(MatchResult.match_score >= high_threshold).count()
 
     ai_analysed = (
         session.query(MatchResult)
@@ -255,7 +270,11 @@ async def get_summary(request: Request, session: Session = Depends(get_db)):
         .count()
     )
 
-    avg_score_result = session.query(func.avg(MatchResult.match_score)).scalar()
+    avg_score_result = (
+        session.query(func.avg(MatchResult.match_score))
+        .filter(MatchResult.id.in_(newest_ids))
+        .scalar()
+    )
     avg_score = round(float(avg_score_result), 1) if avg_score_result else 0.0
 
     result = SummaryMetrics(
