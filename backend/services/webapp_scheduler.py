@@ -22,7 +22,6 @@ from backend.routers.analytics import clear_cache as clear_analytics_cache
 from src.database.db import SessionLocal
 from src.database.models import ScheduledSearch, SearchPerformance
 from src.matching.engine import GeminiUnavailableError
-from src.matching.rubric import GRADE_LABELS, rubric_highlights
 from src.matching.thresholds import (
     count_high_matches, format_high_match_threshold, get_digest_min_score,
 )
@@ -66,16 +65,13 @@ def format_top_match(i: int, match: Dict) -> List[str]:
     """One top match in the run notification, HTML-escaped for Telegram.
 
     Titles and companies go in escaped: the message is sent as HTML, and a name
-    like "S&P Global" made Telegram reject the whole notification. With the
-    rubric on, the grade and the two strongest pieces of evidence follow.
+    like "S&P Global" made Telegram reject the whole notification. One line per
+    match: the rubric's grade and evidence made the message harder to scan.
     """
     title = html.escape(str(match.get('title') or 'Unknown'))
     company = html.escape(str(match.get('company') or 'Unknown'))
-    grade = GRADE_LABELS.get(match.get('grade') or '')
     flag = format_repost_flag(match.get('repost_count'))
-    line = f"{i}. {title} @ {company} ({match.get('score', 0)}%)" + (f" · {grade}" if grade else "") + flag
-    why = [f"   – {html.escape(str(e)[:100])}" for e in (match.get('why') or [])]
-    return [line] + why
+    return [f"{i}. {title} @ {company} ({match.get('score', 0)}%){flag}"]
 
 class WebAppScheduler:
     """Scheduler service for automated job searches.
@@ -690,8 +686,6 @@ class WebAppScheduler:
                         'company': m.get('company', 'Unknown'),
                         'score': round(get_blended_score(m) * 100, 1),
                         'repost_count': repost_counts.get(m.get('job_id'), 0),
-                        'grade': (m.get('rubric') or {}).get('grade'),
-                        'why': rubric_highlights(m.get('rubric')),
                     }
                     for m in matches[:5]
                 ]

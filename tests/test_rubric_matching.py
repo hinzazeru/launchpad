@@ -198,18 +198,11 @@ def test_highlights_lead_with_the_strongest_categories():
     assert rubric_highlights(None) == []
 
 
-def test_top_match_line_is_escaped_and_shows_grade_and_evidence():
+def test_top_match_is_one_escaped_line_without_grade_or_evidence():
     from backend.services.webapp_scheduler import format_top_match
-    lines = format_top_match(1, {"title": "PM <Data>", "company": "S&P Global", "score": 88.0,
-                                 "grade": "strong_apply", "why": ["Index data & analytics"]})
-    assert lines[0] == "1. PM &lt;Data&gt; @ S&amp;P Global (88.0%) · Strong apply"
-    assert lines[1] == "   – Index data &amp; analytics"
-
-
-def test_top_match_line_without_rubric_is_unchanged_apart_from_escaping():
-    from backend.services.webapp_scheduler import format_top_match
-    assert format_top_match(2, {"title": "Senior PM", "company": "Acme", "score": 90}) == \
-        ["2. Senior PM @ Acme (90%)"]
+    assert format_top_match(1, {"title": "PM <Data>", "company": "S&P Global", "score": 88.0,
+                                "grade": "strong_apply", "why": ["Index data & analytics"]}) == \
+        ["1. PM &lt;Data&gt; @ S&amp;P Global (88.0%)"]
 
 
 # --- a separate rubric model ------------------------------------------------------------------
