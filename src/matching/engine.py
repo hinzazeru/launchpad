@@ -41,7 +41,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from datetime import datetime
 from src.database import crud
-from src.database.models import Resume, JobPosting, MatchResult
+from src.database.models import Resume, JobPosting, MatchResult, MatchRubricScore
 from src.config import get_config
 
 logger = logging.getLogger(__name__)
@@ -141,6 +141,15 @@ class JobMatcher:
         # Get engine version from config
         self.engine_version = self.config.get_engine_version()
 
+        # The rubric (tasks/tasks-matching-rubric.md) replaces the match prompt
+        # when on. Its prompt version joins the engine version, so switching it
+        # on (or changing the prompt) re-matches instead of reusing old scores.
+        from src.matching.thresholds import rubric_enabled
+        self.rubric_enabled = rubric_enabled(self.config)
+        if self.rubric_enabled:
+            from src.matching.rubric_prompt import RUBRIC_PROMPT_VERSION
+            self.engine_version = f"{self.engine_version}+{RUBRIC_PROMPT_VERSION}"
+
         # Load domain relationships for partial credit scoring
         self.domain_relationships = self._load_domain_relationships()
 
@@ -230,6 +239,8 @@ class JobMatcher:
         """
         if not self.gemini_matcher:
             return None
+        if self.rubric_enabled:
+            return self._match_with_rubric(resume, job)
 
         # Get structured requirements if available — but only use them if they
         # contain actual skill lists. Empty must_have_skills forces the simple
@@ -301,6 +312,74 @@ class JobMatcher:
             }
 
         return None
+
+    def _match_with_rubric(self, resume: Resume, job: JobPosting) -> Optional[Dict]:
+        """Score with the rubric: the model picks labels, code computes the total.
+
+        Returns the same dict shape as the free-form path, so saving, sorting and
+        the UI are unchanged; `ai_match_score` is the rubric total. The legacy
+        component scores carry the nearest rubric category, scaled to 0-100.
+        `rubric` holds the breakdown, saved to match_rubric_scores.
+        """
+        from src.matching.rubric import ROLE_CATEGORIES, score_rubric
+        from src.matching.rubric_prompt import RUBRIC_PROMPT_VERSION, profile_from_resume
+
+        response = self.gemini_matcher.rubric_job(
+            profile_from_resume(resume),
+            {"title": job.title, "company": job.company, "location": job.location,
+             "description": job.description or ""},
+        )
+        if response is None:
+            return None  # match_job turns this into GeminiUnavailableError
+        scored = score_rubric(response.anchors, job.location, job.salary, job.company,
+                              posted_pay=response.posted_pay)
+
+        def pct(category):
+            return round(100.0 * scored.points[category] / max(ROLE_CATEGORIES[category].values()), 1)
+
+        skill_matches = [m for m in response.skill_matches if m.get("resume_skill")]
+        return {
+            'overall_score': scored.total / 100,
+            'skills_score': pct("requirements") / 100,
+            'experience_score': pct("pm_type") / 100,
+            'domain_score': pct("domain") / 100,
+            'seniority_fit': pct("level") / 100,
+            'matching_skills': list(dict.fromkeys(
+                str(m["resume_skill"]).strip() for m in skill_matches
+                if float(m.get("confidence") or 0) >= 0.75
+            )),
+            'skill_gaps': [g.get("skill") for g in response.skill_gaps if g.get("skill")],
+            'matching_domains': [],
+            'missing_domains': [],
+            'match_details': {},
+            'extracted_skills': [],
+            'resume_years': resume.experience_years or 0,
+            'job_years_required': job.experience_required,
+            'engine_version': self.engine_version,
+            'match_engine': 'gemini',
+            'ai_match_score': scored.total,
+            'ai_skills_score': pct("requirements"),
+            'ai_experience_score': pct("pm_type"),
+            'ai_seniority_fit': pct("level"),
+            'ai_domain_score': pct("domain"),
+            'ai_strengths': response.strengths,
+            'ai_concerns': response.concerns,
+            'ai_recommendations': response.recommendations,
+            'skill_matches': skill_matches,
+            'skill_gaps_detailed': response.skill_gaps,
+            'match_confidence': None,
+            'gemini_reasoning': response.reasoning,
+            'rubric': {
+                'prompt_version': RUBRIC_PROMPT_VERSION,
+                'total': scored.total,
+                'role_score': scored.role_score,
+                'grade': scored.grade,
+                'anchors': scored.anchors,
+                'points': scored.points,
+                'evidence': response.evidence,
+                'gates': scored.gates,
+            },
+        }
 
     def _hydrate_match_from_cache(
         self,
@@ -585,8 +664,11 @@ class JobMatcher:
                 candidate_ids = [j.id for j in jobs if getattr(j, "id", None)]
                 if candidate_ids:
                     try:
+                        # With the rubric on, only reuse scores from this
+                        # engine version: an old-prompt score is on another scale.
                         cache_map = crud.get_cached_gemini_matches(
-                            db_session, rid, candidate_ids
+                            db_session, rid, candidate_ids,
+                            engine_version=self.engine_version if self.rubric_enabled else None,
                         )
                     except Exception as e:
                         logger.warning(f"Cache lookup failed, falling back to full matching: {e}")
@@ -841,6 +923,9 @@ class JobMatcher:
                 missing_domains=_clean_list(match.get('missing_domains')),
                 **match_fields
             )
+            if match.get('rubric'):
+                db_session.add(MatchRubricScore(match_result_id=result.id, **match['rubric']))
+                db_session.commit()
             saved_results.append(result)
 
         return saved_results

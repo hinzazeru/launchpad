@@ -280,12 +280,26 @@ def resolve_model_name(matcher: Any) -> str:
     return "unknown"
 
 
+def scoring_epoch(engine_version: Optional[str]) -> str:
+    """What makes two canary runs comparable: the scoring method, not the release.
+
+    Rubric engine versions look like "1.0.0+rubric-2"; the part after "+" names
+    the prompt. Older runs stored "1.0.0" or nothing (production has no
+    config.yaml), and all of those used the same free-form prompt, so they share
+    the empty epoch. Switching to the rubric, or to a new rubric prompt, starts a
+    new baseline instead of reporting every job as having drifted. (Re-baselined
+    this way on the rubric switch, 2026-12.)
+    """
+    return (engine_version or "").partition("+")[2]
+
+
 def run_canary(db, resume, matcher, high_match_threshold: float = 85.0) -> Dict[str, Any]:
     """Re-score the pinned canary set and compare against the last baseline.
 
     Baseline is the most recent prior run, not the first: drift accumulating a
     few points a week would never trip a fixed-origin comparison, and comparing
-    to "last week" is what catches a step change on the run it happens.
+    to "last week" is what catches a step change on the run it happens. Only
+    runs in the matcher's scoring epoch count (see scoring_epoch).
 
     Scores each job individually and tolerates failures — one bad Gemini call
     must not void the whole check, unlike the search pipeline where a partial
@@ -302,13 +316,16 @@ def run_canary(db, resume, matcher, high_match_threshold: float = 85.0) -> Dict[
     jobs, missing = resolve_canary_jobs(db, canary_set)
     model_name = resolve_model_name(matcher)
 
-    # Baseline = each job's score from the most recent previous run.
-    last_run_at = (
-        db.query(ScoreCanaryRun.run_at)
+    # Baseline = each job's score from the most recent previous run scored the
+    # same way.
+    epoch = scoring_epoch(getattr(matcher, "engine_version", None))
+    runs = (
+        db.query(ScoreCanaryRun.run_at, ScoreCanaryRun.engine_version)
+        .distinct()
         .order_by(ScoreCanaryRun.run_at.desc())
-        .limit(1)
-        .scalar()
+        .all()
     )
+    last_run_at = next((run_at for run_at, version in runs if scoring_epoch(version) == epoch), None)
     baseline: Dict[int, float] = {}
     baseline_model = None
     if last_run_at is not None:

@@ -395,6 +395,8 @@ async def search_jobs(request: Request, job_req: JobSearchRequest):
                 domains=mapped_domains,
                 job_titles=recent_titles
             )
+            from src.matching.rubric_prompt import rubric_profile
+            resume.rubric_profile = rubric_profile(parsed, experience_years)  # for the matching rubric
 
             logger.info(f"Parsed resume: {len(flat_skills)} skills, {experience_years} years experience")
 
@@ -1338,6 +1340,8 @@ async def _execute_search_job_async(search_id: str):
                 domains=mapped_domains,
                 job_titles=recent_titles
             )
+            from src.matching.rubric_prompt import rubric_profile
+            resume.rubric_profile = rubric_profile(parsed, experience_years)  # for the matching rubric
 
             update_progress('initializing', 10,
                            f"Resume loaded: {len(flat_skills)} skills, {experience_years:.0f} years exp")

@@ -149,6 +149,42 @@ ALLOWED_ANCHORS: Dict[str, tuple] = {
 }
 
 
+def rubric_profile(parsed, experience_years: Optional[float] = None) -> Dict:
+    """The candidate as the rubric prompt sees them, from a parsed resume.
+
+    One function for every caller (web search, scheduled runs, the offline
+    evaluation), so production sends the model what the evaluation measured.
+    Domain keys are kept apart from skills: the prompt lists them separately.
+    """
+    skills = parsed.skills or {}
+    if experience_years is None:
+        from src.resume.experience import compute_experience_years
+        experience_years = compute_experience_years(parsed.roles)
+    return {
+        "summary": parsed.summary or "",
+        "recent_roles": [f"{r.title} at {r.company}" if getattr(r, "company", None) else r.title
+                         for r in parsed.roles if r.title][:3],
+        "experience_years": round(experience_years or 0, 1),
+        "resume_domains": list(skills.get("domains", [])),
+        "resume_skills": [s for cat, values in skills.items() if cat != "domains" for s in values],
+    }
+
+
+def profile_from_resume(resume) -> Dict:
+    """`resume.rubric_profile` when the caller set one, else what the resume row has
+    (the score canary scores the stored Resume, which has no summary)."""
+    profile = getattr(resume, "rubric_profile", None)
+    if profile:
+        return profile
+    return {
+        "summary": "",
+        "recent_roles": list(getattr(resume, "job_titles", None) or [])[:3],
+        "experience_years": getattr(resume, "experience_years", None) or 0,
+        "resume_domains": list(getattr(resume, "domains", None) or []),
+        "resume_skills": list(getattr(resume, "skills", None) or []),
+    }
+
+
 def build_rubric_prompt(profile: Dict, job: Dict, prefs: Dict, max_description: int = 8000) -> str:
     """`profile`: summary, recent_roles, experience_years, resume_domains, resume_skills.
     `job`: title, company, location, description."""

@@ -73,6 +73,7 @@ frontend/src/
    - Skill matches with confidence levels
    - Skill gaps with transferability analysis
    - Strengths, concerns, and application recommendations
+   - With the matching rubric on (#19), component scores carry the nearest rubric category (requirements → skills, PM type → experience, level → seniority, domain → domain), and the full breakdown is in `match_rubric_scores`.
 
 7. **Location-Aware Matching**: Regular searches filter jobs by configured location (e.g., Canada). Remote searches skip location filtering since remote jobs can be listed from anywhere.
 
@@ -107,6 +108,14 @@ frontend/src/
     - **Rotate**: change `APP_PASSWORD` to change the password; change `SESSION_SECRET` to log out every session (sessions are stateless, so logout only clears one browser's cookie).
     - Added 2026-12-16 after finding the API fully public: resumes, matches and paid search triggers were reachable by anyone with the URL.
 
+19. **Matching Rubric (behind `matching.rubric.enabled`, env `MATCHING_RUBRIC_ENABLED`)**: The model picks one anchor label per category (domain, level, requirements, PM type, company stage, plus work arrangement and employment type) with a line of evidence; **code** turns labels into points, applies the gates and grades (`src/matching/rubric.py`, prompt in `src/matching/rubric_prompt.py`, preferences in `data/match_preferences.json`). Built and measured 2026-12-16 against 120 jobs the user rated (`tasks/tasks-matching-rubric.md`): pairwise accuracy 0.64 → 0.84, and alerting at 80, 24 of 30 alerts were worth applying to (20 of 40 for the free-form score at 85).
+    - **Never let the model output a number.** Tune weights, gates and cut-offs in `rubric.py`, then re-check offline with `scripts/eval_rubric.py --no-score` (free: re-scores cached anchors). Any prompt change bumps `RUBRIC_PROMPT_VERSION` and gets re-measured before shipping.
+    - **Gates:** US on-site/hybrid (US remote is fine) and contract roles keep 20% of their score: never alerted, order kept.
+    - **Two scores:** `total` (alerts, sorting) and `role_score` (the role alone, location aside).
+    - **The prompt version joins the engine version** (`1.0.0+rubric-2`): switching on or changing the prompt re-matches instead of reusing cached scores, the match cache only reuses same-version scores, and the canary starts a new baseline (`canary.scoring_epoch`).
+    - **Different scale:** with it on, `matching.rubric.high_match_threshold` (0.80) and `matching.rubric.digest_min_score` (65) replace the usual bars (`src/matching/thresholds.py`).
+    - **Profile:** every caller builds the candidate with `rubric_profile(parsed)`, the same function the offline evaluation uses.
+
 ## Common Tasks
 
 ### Adding a New Telegram Command
@@ -132,8 +141,8 @@ frontend/src/
 
 ### Modifying Match Algorithm
 
-Matching is Gemini-only:
-- Matching prompts: `src/matching/gemini_matcher.py` → `MATCHING_PROMPT`
+Matching is Gemini-only. With the rubric on (decision #19), edit `src/matching/rubric.py` (points, gates, grades) or `src/matching/rubric_prompt.py` (anchors; bump `RUBRIC_PROMPT_VERSION`), then measure with `scripts/eval_rubric.py` against the user's ratings before shipping. Otherwise:
+- Matching prompts: `src/matching/gemini_matcher.py` → `AI_MATCH_PROMPT`
 - Data structures: `src/matching/requirements.py` → `GeminiMatchResult`, `StructuredRequirements`
 - Orchestration / failure handling: `src/matching/engine.py` → `match_job()`, `match_jobs()`, `GeminiUnavailableError`
 - Requirements extraction: `src/integrations/gemini_client.py` → `GeminiRequirementsExtractor`
@@ -217,6 +226,7 @@ When modifying features, these files often need synchronized updates:
 | New config option | `config.yaml.example`, `config.py` (+ `ENV_OVERRIDES`), relevant docs |
 | Deployment config | `Dockerfile`, `railway.json`, `.dockerignore`, `docs/RAILWAY_DEPLOYMENT.md` |
 | AI matching algorithm | `gemini_matcher.py`, `requirements.py`, `engine.py`, `ARCHITECTURE.md` |
+| Matching rubric | `rubric.py`, `rubric_prompt.py` (+ `RUBRIC_PROMPT_VERSION`), `data/match_preferences.json`, `tests/test_rubric.py`, re-run `scripts/eval_rubric.py` |
 | AI match insights UI | `api.ts` (types), `JobMatches.tsx`, `Dashboard.tsx` |
 | Database schema | `models.py`, `crud.py`, may need migration |
 | Job enrichment pipeline | `enrichment.py`, `brightdata_provider.py` |

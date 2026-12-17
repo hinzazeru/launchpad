@@ -73,12 +73,29 @@ export interface Job {
   // Repost tracking
   is_repost?: boolean;
   repost_count?: number;
+  /** Present when the match was scored by the matching rubric. */
+  rubric?: JobRubric | null;
 }
 
 export interface JobListResponse {
   jobs: Job[];
   total: number;
   filtered: number;
+  /** 0-100: what counts as a high match (85, or 80 with the rubric on). */
+  high_match_threshold?: number;
+}
+
+/** How the rubric scored a match: the model picked each anchor, code added the points. */
+export interface JobRubric {
+  grade: 'strong_apply' | 'apply' | 'maybe' | 'skip';
+  total: number;
+  role_score: number;
+  anchors: Record<string, string>;
+  points: Record<string, number>;
+  max_points: Record<string, number>;
+  evidence: Record<string, string>;
+  gates: string[];
+  prompt_version: string;
 }
 
 export type CalibrationLabel = 'strong_apply' | 'apply' | 'maybe' | 'skip';

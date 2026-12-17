@@ -5,13 +5,13 @@ Provides endpoints for listing and filtering matched jobs.
 
 from fastapi import APIRouter, Query, HTTPException, Depends, Request
 from pydantic import BaseModel
-from typing import List, Optional
+from typing import Dict, List, Optional
 from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 
 from src.database.db import SessionLocal, get_db
-from src.database.models import JobPosting, MatchResult
+from src.database.models import JobPosting, MatchResult, MatchRubricScore
 from backend.limiter import limiter
 
 router = APIRouter()
@@ -56,6 +56,10 @@ class JobResponse(BaseModel):
     is_repost: bool = False
     repost_count: int = 0
 
+    # Matching rubric breakdown (grade, anchors, points, evidence, gates), when
+    # the match was scored by the rubric. See src/matching/rubric.py.
+    rubric: Optional[Dict] = None
+
     model_config = {"from_attributes": True}
 
 
@@ -64,6 +68,27 @@ class JobListResponse(BaseModel):
     jobs: List[JobResponse]
     total: int
     filtered: int
+    # 0-100: the score that counts as a high match (85, or 80 with the rubric on)
+    high_match_threshold: float = 85.0
+
+
+def _rubric_by_match(session: Session, match_ids: List[int]) -> Dict[int, Dict]:
+    """The rubric breakdown for each of these MatchResult ids that has one."""
+    if not match_ids:
+        return {}
+    from src.matching.rubric import LOCATION_POINTS, PAY_POINTS, ROLE_CATEGORIES
+    max_points = {c: max(v.values()) for c, v in ROLE_CATEGORIES.items()}
+    max_points.update(pay=max(PAY_POINTS.values()), location=max(LOCATION_POINTS.values()))
+    rows = session.query(MatchRubricScore).filter(MatchRubricScore.match_result_id.in_(match_ids)).all()
+    return {
+        r.match_result_id: {
+            "grade": r.grade, "total": r.total, "role_score": r.role_score,
+            "anchors": r.anchors or {}, "points": r.points or {},
+            "evidence": r.evidence or {}, "gates": r.gates or [],
+            "prompt_version": r.prompt_version, "max_points": max_points,
+        }
+        for r in rows
+    }
 
 
 class JobFilters(BaseModel):
@@ -179,6 +204,7 @@ async def list_jobs(
             if len(unique_results) >= limit:
                 break
 
+    rubrics = _rubric_by_match(session, [m.id for _, m in unique_results])
     jobs = []
     for job, match in unique_results:
         matching_skills = [s for s in (match.matching_skills or []) if s]
@@ -227,12 +253,15 @@ async def list_jobs(
             user_status=match.user_status,
             is_repost=job.is_repost or False,
             repost_count=job.repost_count or 0,
+            rubric=rubrics.get(match.id),
         ))
 
+    from src.matching.thresholds import get_high_match_threshold
     return JobListResponse(
         jobs=jobs,
         total=total, # Note: Total might still include duplicates in count
-        filtered=len(jobs)
+        filtered=len(jobs),
+        high_match_threshold=round(get_high_match_threshold() * 100, 1),
     )
 
 
@@ -326,6 +355,7 @@ async def get_job(request: Request, job_id: int, session: Session = Depends(get_
         user_status=match.user_status,
         is_repost=job.is_repost or False,
         repost_count=job.repost_count or 0,
+        rubric=_rubric_by_match(session, [match.id]).get(match.id),
     )
 
 

@@ -126,6 +126,33 @@ class MatchResult(Base):
         return f"<MatchResult(id={self.id}, job_id={self.job_id}, score={self.match_score})>"
 
 
+class MatchRubricScore(Base):
+    """The rubric breakdown behind one MatchResult (tasks/tasks-matching-rubric.md).
+
+    MatchResult.ai_match_score holds the rubric total, so alerts, the digest and
+    sorting work unchanged; this row says how the total was reached. A new table
+    rather than new columns, because tables are auto-created and columns need a
+    migration entry.
+    """
+
+    __tablename__ = "match_rubric_scores"
+
+    id = Column(Integer, primary_key=True, index=True)
+    match_result_id = Column(Integer, ForeignKey("match_results.id"), nullable=False,
+                             unique=True, index=True)
+    prompt_version = Column(String(20), nullable=False)
+    total = Column(Float, nullable=False)  # = MatchResult.ai_match_score
+    role_score = Column(Float, nullable=False)  # the role alone, location aside
+    grade = Column(String(20), nullable=False)  # strong_apply | apply | maybe | skip
+    anchors = Column(JSON, nullable=False)  # {category: anchor}
+    points = Column(JSON, nullable=False)  # {category: points}
+    evidence = Column(JSON, nullable=True)  # {category: one line from the posting}
+    gates = Column(JSON, nullable=True)  # ["location", "contract"]
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    match_result = relationship("MatchResult")
+
+
 class ApplicationTracking(Base):
     """Application tracking model for tracking job application status."""
 

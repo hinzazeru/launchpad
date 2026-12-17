@@ -3,6 +3,7 @@ import { useSearchParams, useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useJobs, useAnalyticsMarket, useUpdateJobStatus } from '@/services/api';
 import type { Job } from '@/services/api';
+import { RubricBreakdown } from '@/components/RubricBreakdown';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -520,8 +521,11 @@ function JobCard({ job, index, onStatusChange }: { job: Job; index: number; onSt
                                     {/* AI Analysis - New AI Matcher */}
                                     {job.match_engine === 'gemini' && (
                                         <div className="space-y-4">
-                                            {/* Score Breakdown */}
-                                            {(job.skills_score || job.experience_score || job.domain_score) && (
+                                            {/* Rubric breakdown, when the match was scored by the rubric */}
+                                            {job.rubric && <RubricBreakdown rubric={job.rubric} />}
+
+                                            {/* Score Breakdown (free-form prompt) */}
+                                            {!job.rubric && (job.skills_score || job.experience_score || job.domain_score) && (
                                                 <div className="grid grid-cols-4 gap-2 text-center">
                                                     <div className="p-2 rounded-md bg-background/50">
                                                         <p className="text-lg font-bold text-blue-500">{job.skills_score ?? '-'}</p>
@@ -756,7 +760,8 @@ export function JobMatches() {
 
     // Stats
     const totalJobs = data?.jobs.length || 0;
-    const highMatches = data?.jobs.filter(j => j.match_score >= 85).length || 0;
+    const highThreshold = data?.high_match_threshold ?? 85;
+    const highMatches = data?.jobs.filter(j => j.match_score >= highThreshold).length || 0;
     const avgScore = totalJobs > 0
         ? Math.round(data!.jobs.reduce((sum, j) => sum + j.match_score, 0) / totalJobs)
         : 0;
@@ -820,7 +825,7 @@ export function JobMatches() {
                         </div>
                         <div className="min-w-0">
                             <p className="text-lg sm:text-2xl font-bold tabular-nums leading-tight">{highMatches}</p>
-                            <p className="text-[10px] sm:text-xs text-muted-foreground truncate">High Quality (85+)</p>
+                            <p className="text-[10px] sm:text-xs text-muted-foreground truncate">High Quality ({highThreshold}+)</p>
                         </div>
                     </div>
                     <div className="flex items-center gap-2 p-2 sm:p-3 rounded-lg bg-muted/30 border border-border/50">

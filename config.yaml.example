@@ -58,6 +58,17 @@ matching:
   # (0.85 vs 0.70), which made their counts silently incomparable.
   high_match_threshold: 0.85
 
+  # Matching rubric (tasks/tasks-matching-rubric.md). The model picks a label per
+  # category and code computes the score, against data/match_preferences.json.
+  # Off by default. Its scores are on a different scale, so while it's on, the
+  # two values below replace high_match_threshold and the digest's min_score.
+  rubric:
+    enabled: false
+    # Chosen from 120 rated jobs: 24 of 30 alerts were worth applying to.
+    high_match_threshold: 0.80
+    # 65-79 held 14 of the 120, 10 of them rated Apply or Maybe.
+    digest_min_score: 65
+
   # Enable strict 24-hour freshness validation
   enforce_24h_freshness: true
 

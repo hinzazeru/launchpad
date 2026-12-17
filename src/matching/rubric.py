@@ -241,6 +241,28 @@ class RubricScore:
     gates: List[str] = field(default_factory=list)  # "location", "contract"
 
 
+GRADE_LABELS = {"strong_apply": "Strong apply", "apply": "Apply", "maybe": "Maybe", "skip": "Skip"}
+
+# The model-judged categories, whose evidence explains a match in a sentence.
+EVIDENCE_CATEGORIES = ("domain", "level", "pm_type", "requirements")
+
+
+def rubric_highlights(rubric: Optional[Dict], n: int = 2) -> List[str]:
+    """The evidence lines of the `n` best-scoring categories, for an alert.
+
+    Ranked by points as a share of the category's maximum, so a strong domain
+    match leads; ties keep EVIDENCE_CATEGORIES order.
+    """
+    if not rubric:
+        return []
+    points, evidence = rubric.get("points") or {}, rubric.get("evidence") or {}
+    ranked = sorted(
+        (c for c in EVIDENCE_CATEGORIES if evidence.get(c)),
+        key=lambda c: -points.get(c, 0) / max(ROLE_CATEGORIES[c].values()),
+    )
+    return [evidence[c] for c in ranked[:n]]
+
+
 def grade(total: float, cutoffs=GRADES) -> str:
     for label, cut in cutoffs:
         if total >= cut:

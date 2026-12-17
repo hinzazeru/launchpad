@@ -5,6 +5,7 @@ Integrates with the existing search pipeline and tracks trigger source.
 """
 
 import asyncio
+import html
 import logging
 import threading
 from datetime import datetime, timedelta, timezone
@@ -20,7 +21,10 @@ from sqlalchemy.orm import Session
 from src.database.db import SessionLocal
 from src.database.models import ScheduledSearch, SearchPerformance
 from src.matching.engine import GeminiUnavailableError
-from src.matching.thresholds import count_high_matches, format_high_match_threshold
+from src.matching.rubric import GRADE_LABELS, rubric_highlights
+from src.matching.thresholds import (
+    count_high_matches, format_high_match_threshold, get_digest_min_score,
+)
 from src.notifications.telegram_sender import send_telegram_message, telegram_configured
 from src.notifications.weekly_digest import (
     fetch_top_roles,
@@ -55,6 +59,22 @@ DIGEST_CATCHUP_JOB_ID = "weekly_digest_catchup"
 # Same reasoning as CANARY_TIMEZONE: not tied to any one schedule's zone.
 DIGEST_TIMEZONE = "America/Toronto"
 
+
+
+def format_top_match(i: int, match: Dict) -> List[str]:
+    """One top match in the run notification, HTML-escaped for Telegram.
+
+    Titles and companies go in escaped: the message is sent as HTML, and a name
+    like "S&P Global" made Telegram reject the whole notification. With the
+    rubric on, the grade and the two strongest pieces of evidence follow.
+    """
+    title = html.escape(str(match.get('title') or 'Unknown'))
+    company = html.escape(str(match.get('company') or 'Unknown'))
+    grade = GRADE_LABELS.get(match.get('grade') or '')
+    flag = format_repost_flag(match.get('repost_count'))
+    line = f"{i}. {title} @ {company} ({match.get('score', 0)}%)" + (f" · {grade}" if grade else "") + flag
+    why = [f"   – {html.escape(str(e)[:100])}" for e in (match.get('why') or [])]
+    return [line] + why
 
 class WebAppScheduler:
     """Scheduler service for automated job searches.
@@ -427,6 +447,8 @@ class WebAppScheduler:
                 # Extract job titles from parsed roles
                 job_titles = [role.title for role in parsed.roles if role.title]
                 resume = ParsedResume(flat_skills, experience_years, [], job_titles)
+                from src.matching.rubric_prompt import rubric_profile
+                resume.rubric_profile = rubric_profile(parsed, experience_years)  # for the matching rubric
                 logger.info(f"Parsed resume: {len(flat_skills)} skills, {experience_years} years")
 
                 # Store hash in result for tracking update after success
@@ -666,6 +688,8 @@ class WebAppScheduler:
                         'company': m.get('company', 'Unknown'),
                         'score': round(get_blended_score(m) * 100, 1),
                         'repost_count': repost_counts.get(m.get('job_id'), 0),
+                        'grade': (m.get('rubric') or {}).get('grade'),
+                        'why': rubric_highlights(m.get('rubric')),
                     }
                     for m in matches[:5]
                 ]
@@ -785,23 +809,19 @@ class WebAppScheduler:
 
             if high_matches > 0:
                 message_lines = [
-                    f"✅ Scheduled Search Complete: \"{schedule.name}\"",
+                    f"✅ Scheduled Search Complete: \"{html.escape(schedule.name or '')}\"",
                     "",
                     f"Found {high_matches} high-quality matches ({bar}+) from {jobs_fetched} jobs:"
                 ]
             else:
                 message_lines = [
-                    f"✅ Scheduled Search Complete: \"{schedule.name}\"",
+                    f"✅ Scheduled Search Complete: \"{html.escape(schedule.name or '')}\"",
                     "",
                     f"Fetched {jobs_fetched} jobs, matched {jobs_matched} — no high-quality matches ({bar}+) this run."
                 ]
             
             for i, match in enumerate(top_matches[:3], 1):
-                title = match.get('title', 'Unknown')
-                company = match.get('company', 'Unknown')
-                score = match.get('score', 0)
-                flag = format_repost_flag(match.get('repost_count'))
-                message_lines.append(f"{i}. {title} @ {company} ({score}%){flag}")
+                message_lines.extend(format_top_match(i, match))
             
             webapp_url = config.get("webapp.url", "http://localhost:5173")
             message_lines.extend([
@@ -954,7 +974,7 @@ class WebAppScheduler:
 
             persist_canary_run(
                 db, result,
-                engine_version=config.get("matching.engine_version"),
+                engine_version=matcher.engine_version,
                 resume_filename=config.get("scheduling.resume_filename"),
             )
 
@@ -1144,7 +1164,7 @@ class WebAppScheduler:
                     return {"skipped": True, "week_start": week_start.isoformat(),
                             "status": existing.status}
 
-            min_score = float(config.get("notifications.weekly_digest.min_score", 78))
+            min_score = get_digest_min_score(config)
             max_rows = int(config.get("notifications.weekly_digest.max_rows", 10))
             webapp_url = config.get("webapp.url", "http://localhost:5173")
 
@@ -1202,7 +1222,7 @@ class WebAppScheduler:
             start_utc, end_utc, week_start_local = previous_week_bounds(
                 datetime.now(timezone.utc), DIGEST_TIMEZONE
             )
-            min_score = float(config.get("notifications.weekly_digest.min_score", 78))
+            min_score = get_digest_min_score(config)
             max_rows = int(config.get("notifications.weekly_digest.max_rows", 10))
             webapp_url = config.get("webapp.url", "http://localhost:5173")
 

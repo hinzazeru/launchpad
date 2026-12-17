@@ -65,10 +65,10 @@ def fetch_dataset(base_url: str, path: Path) -> None:
 
 
 def load_profile(resume_path: Path) -> dict:
-    from scripts.compare_scoring_calibration import load_resume_profile
-    profile = load_resume_profile(resume_path)
-    profile["summary"] = json.loads(resume_path.read_text()).get("summary", "")
-    return profile
+    """The same profile production builds (rubric_profile), so the two agree."""
+    from src.matching.rubric_prompt import rubric_profile
+    from src.resume.parser import ResumeParser
+    return rubric_profile(ResumeParser().parse_auto(resume_path.read_text()))
 
 
 def score_missing(jobs, cache: dict, profile: dict, workers: int) -> None:

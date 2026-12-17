@@ -472,7 +472,7 @@ def get_match_result(db: Session, match_id: int) -> Optional[MatchResult]:
 
 
 def get_cached_gemini_matches(
-    db: Session, resume_id: int, job_ids: List[int]
+    db: Session, resume_id: int, job_ids: List[int], engine_version: Optional[str] = None
 ) -> Dict[int, MatchResult]:
     """Return the most recent Gemini MatchResult per job_id for a resume.
 
@@ -484,6 +484,8 @@ def get_cached_gemini_matches(
         db: Database session
         resume_id: Resume ID
         job_ids: List of JobPosting IDs to check
+        engine_version: When given, only rows scored by this engine version
+            qualify (the rubric's scores aren't comparable with older ones).
 
     Returns:
         Dict mapping job_id -> most recent matching MatchResult row.
@@ -491,17 +493,15 @@ def get_cached_gemini_matches(
     if not job_ids:
         return {}
 
-    rows = (
-        db.query(MatchResult)
-        .filter(
-            MatchResult.resume_id == resume_id,
-            MatchResult.job_id.in_(job_ids),
-            MatchResult.match_engine == "gemini",
-            MatchResult.ai_match_score.isnot(None),
-        )
-        .order_by(MatchResult.generated_date.desc())
-        .all()
+    query = db.query(MatchResult).filter(
+        MatchResult.resume_id == resume_id,
+        MatchResult.job_id.in_(job_ids),
+        MatchResult.match_engine == "gemini",
+        MatchResult.ai_match_score.isnot(None),
     )
+    if engine_version is not None:
+        query = query.filter(MatchResult.engine_version == engine_version)
+    rows = query.order_by(MatchResult.generated_date.desc()).all()
 
     cache: Dict[int, MatchResult] = {}
     for row in rows:
