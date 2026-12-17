@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from typing import Dict, List, Optional
 from datetime import datetime, timedelta
 from sqlalchemy.orm import Session
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 
 from src.database.db import SessionLocal, get_db
 from src.database.models import JobPosting, MatchResult, MatchRubricScore
@@ -72,6 +72,35 @@ class JobListResponse(BaseModel):
     high_match_threshold: float = 85.0
 
 
+def _latest_matches(session: Session):
+    """(JobPosting, its newest MatchResult, the job's user_status) query, plus the status column.
+
+    A job is re-matched over time (new resume, new engine, the rubric), and each
+    run adds a row. The newest row is the current score: picking the highest
+    across rows mixed scales once the rubric arrived, so a US on-site job the
+    rubric gated at 18 still showed its old free-form 90. The heart/ignore status
+    is the job's, not a row's: read from any row, so a re-match doesn't drop it.
+    """
+    newest = (
+        session.query(MatchResult.job_id.label("job_id"), func.max(MatchResult.id).label("match_id"))
+        .group_by(MatchResult.job_id)
+        .subquery()
+    )
+    status = (
+        session.query(MatchResult.job_id.label("job_id"), func.max(MatchResult.user_status).label("status"))
+        .filter(MatchResult.user_status.isnot(None))
+        .group_by(MatchResult.job_id)
+        .subquery()
+    )
+    query = (
+        session.query(JobPosting, MatchResult, status.c.status)
+        .join(newest, newest.c.job_id == JobPosting.id)
+        .join(MatchResult, MatchResult.id == newest.c.match_id)
+        .outerjoin(status, status.c.job_id == JobPosting.id)
+    )
+    return query, status.c.status
+
+
 def _rubric_by_match(session: Session, match_ids: List[int]) -> Dict[int, Dict]:
     """The rubric breakdown for each of these MatchResult ids that has one."""
     if not match_ids:
@@ -125,17 +154,14 @@ async def list_jobs(
     - **sort_by**: Sort order ('score' or 'date')
     - **limit**: Maximum number of results
     """
-    # Base query
-    query = (
-        session.query(JobPosting, MatchResult)
-        .join(MatchResult)
-    )
+    # Base query: each job's newest match
+    query, user_status = _latest_matches(session)
 
     # Apply user_status filters
     if hearted_only:
-        query = query.filter(MatchResult.user_status == 'hearted')
+        query = query.filter(user_status == 'hearted')
     elif not show_ignored:
-        query = query.filter(or_(MatchResult.user_status != 'ignored', MatchResult.user_status.is_(None)))
+        query = query.filter(or_(user_status != 'ignored', user_status.is_(None)))
 
     # Filter out reposts
     if hide_reposts:
@@ -195,18 +221,18 @@ async def list_jobs(
     # Deduplicate by normalized title+company (not just ID) to handle DB duplicates
     seen_jobs = set()
     unique_results = []
-    for job, match in raw_results:
+    for job, match, status in raw_results:
         # Create a normalized key for deduplication
         dedup_key = (job.title.strip().lower(), job.company.strip().lower())
         if dedup_key not in seen_jobs:
             seen_jobs.add(dedup_key)
-            unique_results.append((job, match))
+            unique_results.append((job, match, status))
             if len(unique_results) >= limit:
                 break
 
-    rubrics = _rubric_by_match(session, [m.id for _, m in unique_results])
+    rubrics = _rubric_by_match(session, [m.id for _, m, _ in unique_results])
     jobs = []
-    for job, match in unique_results:
+    for job, match, status in unique_results:
         matching_skills = [s for s in (match.matching_skills or []) if s]
         required_skills = [s for s in (job.required_skills or []) if s]
         # Calculate skill gaps (required but not matched)
@@ -250,7 +276,7 @@ async def list_jobs(
             critical_skill_gaps=critical_skill_gaps,
             experience_required=job.experience_required,
             match_engine=match.match_engine,
-            user_status=match.user_status,
+            user_status=status,
             is_repost=job.is_repost or False,
             repost_count=job.repost_count or 0,
             rubric=rubrics.get(match.id),
@@ -299,17 +325,13 @@ async def get_job_stats(request: Request, session: Session = Depends(get_db)):
 @limiter.limit("200/minute")
 async def get_job(request: Request, job_id: int, session: Session = Depends(get_db)):
     """Get a single job by ID with full details."""
-    result = (
-        session.query(JobPosting, MatchResult)
-        .join(MatchResult)
-        .filter(JobPosting.id == job_id)
-        .first()
-    )
+    query, _ = _latest_matches(session)
+    result = query.filter(JobPosting.id == job_id).first()
 
     if not result:
         raise HTTPException(status_code=404, detail="Job not found")
 
-    job, match = result
+    job, match, status = result
 
     matching_skills = [s for s in (match.matching_skills or []) if s]
     required_skills = [s for s in (job.required_skills or []) if s]
@@ -352,7 +374,7 @@ async def get_job(request: Request, job_id: int, session: Session = Depends(get_
         critical_skill_gaps=critical_skill_gaps,
         experience_required=job.experience_required,
         match_engine=match.match_engine,
-        user_status=match.user_status,
+        user_status=status,
         is_repost=job.is_repost or False,
         repost_count=job.repost_count or 0,
         rubric=_rubric_by_match(session, [match.id]).get(match.id),
@@ -378,23 +400,29 @@ async def update_job_status(
     body: UserStatusRequest,
     session: Session = Depends(get_db)
 ):
-    """Update the user_status (hearted/ignored) for a job match."""
+    """Update the user_status (hearted/ignored) for a job: on every match row it has.
+
+    The status belongs to the job. Writing one arbitrary row let it vanish when
+    the list showed a different row, and clearing it left older rows set.
+    """
     if body.user_status not in (None, 'hearted', 'ignored'):
         raise HTTPException(status_code=400, detail="user_status must be 'hearted', 'ignored', or null")
 
-    match = (
+    matches = (
         session.query(MatchResult)
         .filter(MatchResult.job_id == job_id)
-        .first()
+        .order_by(MatchResult.id.desc())
+        .all()
     )
 
-    if not match:
+    if not matches:
         raise HTTPException(status_code=404, detail="Match not found for this job")
 
-    match.user_status = body.user_status
+    for match in matches:
+        match.user_status = body.user_status
     session.commit()
 
-    return UserStatusResponse(id=match.id, user_status=match.user_status)
+    return UserStatusResponse(id=matches[0].id, user_status=body.user_status)
 
 
 class RerankRequest(BaseModel):
