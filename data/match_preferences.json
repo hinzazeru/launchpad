@@ -1,0 +1,38 @@
+{
+  "_comment": "The user's job preferences, used by the matching rubric (src/matching/rubric.py). Answered 2026-12-16 after rating 120 jobs; see tasks/tasks-matching-rubric.md. Not secret, so checked in rather than kept in config.yaml, which production doesn't have.",
+  "target_levels": ["Senior", "Principal", "Group", "Lead", "Director"],
+  "pay": {
+    "floor_cad": 165000,
+    "_floor_margin": "A range topping out within this share under the floor counts as straddling it, not below (answered 2026-12-16).",
+    "floor_margin": 0.05,
+    "usd_to_cad": 1.37,
+    "hours_per_year": 2080
+  },
+  "avoid_pm_types": ["hardware", "growth"],
+  "avoid_company_stage": "startup",
+  "french_required": "unmet",
+  "contract_roles": "exclude",
+  "location": {
+    "_comment": "Never US on-site; US hybrid counts as on-site. Remote is fine, US remote included.",
+    "preferred_regions": ["Ontario"],
+    "home_country": "Canada",
+    "excluded": "us_onsite"
+  },
+  "domains": {
+    "core": "Capital markets, asset and wealth management, financial services, fintech, and companies whose primary clients are financial firms",
+    "core_companies": [
+      "MSCI", "Bloomberg", "LSEG", "Refinitiv", "FTSE Russell", "FactSet", "S&P Global", "Moody's",
+      "Morningstar", "Guidepoint",
+      "TMX Group", "ICE", "Intercontinental Exchange", "Nasdaq", "Verafin", "CME Group", "Cboe", "DTCC",
+      "Tradeweb", "MarketAxess",
+      "SS&C", "Broadridge", "BlackRock", "SimCorp", "Clearwater Analytics", "Enfusion", "Charles River Development",
+      "Linedata", "ION Group", "Murex",
+      "Envestnet", "InvestCloud", "Orion Advisor", "Croesus", "Fundserv",
+      "FIS", "Fiserv", "Jack Henry", "Temenos", "Finastra", "nCino", "Q2", "Mambu", "Moneris", "Interac",
+      "NICE Actimize", "Quantexa", "Fenergo", "Wolters Kluwer"
+    ],
+    "pursue": "Security, cloud and data infrastructure (data platforms, data engineering, cloud, developer and DevOps tooling), and AI/ML platforms, sold to businesses",
+    "neutral": "Insurance (carriers and the vendors that serve them), e-commerce, logistics, regulatory and compliance software, and other horizontal B2B software",
+    "avoid": "Healthcare, government and defense, consumer mobile apps, adtech, martech and media, edtech, legal tech, agriculture, real estate"
+  }
+}

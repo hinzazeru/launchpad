@@ -136,6 +136,29 @@ def report(request: Request, batch: Optional[int] = None, db: Session = Depends(
     return calibration.sample_report(db, batch=batch)
 
 
+@router.get("/export")
+@limiter.limit("10/minute")
+def export(request: Request, db: Session = Depends(get_db)):
+    """Every rated sample job with its rating, score at selection and posting text.
+
+    The dataset scripts/eval_rubric.py scores offline. API-only, like /report.
+    """
+    rows = (
+        db.query(CalibrationSample, JobPosting, MatchLabel)
+        .join(JobPosting, JobPosting.id == CalibrationSample.job_id)
+        .join(MatchLabel, MatchLabel.job_id == CalibrationSample.job_id)
+        .order_by(CalibrationSample.position)
+        .all()
+    )
+    return {"jobs": [
+        {"job_id": job.id, "batch": sample.batch or 1, "score": sample.score_at_selection,
+         "label": label.label, "location_fit": label.location_fit, "reasons": label.reasons or [],
+         "note": label.note, "title": job.title, "company": job.company, "location": job.location,
+         "salary": job.salary, "description": job.description, "url": job.url}
+        for sample, job, label in rows
+    ]}
+
+
 @router.post("/sample", status_code=201)
 @limiter.limit("10/minute")
 def create_sample(request: Request, body: SampleRequest, db: Session = Depends(get_db)):

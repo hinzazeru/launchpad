@@ -435,3 +435,17 @@ def test_consistency_metric():
     ])
     assert c == {"n": 3, "same_label": 0.333, "within_one": 0.667, "same_location": 0.5}
     assert calibration.consistency([])["same_label"] is None
+
+
+def test_export_has_rated_jobs_with_their_score_at_selection(client, db_session, resume):
+    seed_bands(db_session, per_band=2)
+    client.post("/api/calibration/sample", json={"size": 6})
+    ids = [i["job_id"] for i in client.get("/api/calibration/items").json()["items"]]
+    client.put(f"/api/calibration/labels/{ids[0]}",
+               json={"label": "skip", "location_fit": "not_ok", "reasons": ["pay"]})
+    jobs = client.get("/api/calibration/export").json()["jobs"]
+    assert len(jobs) == 1  # unrated jobs are left out
+    job = jobs[0]
+    sample = db_session.query(CalibrationSample).filter_by(job_id=ids[0]).one()
+    assert job["score"] == sample.score_at_selection and job["batch"] == 1
+    assert (job["label"], job["location_fit"], job["reasons"]) == ("skip", "not_ok", ["pay"])

@@ -10,7 +10,7 @@ This module provides AI-powered job matching that:
 import json
 import logging
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import TYPE_CHECKING, Dict, List, Optional
 from dataclasses import dataclass, field
 
 from google import genai
@@ -28,6 +28,9 @@ from src.matching.requirements import (
     SkillMatch,
     SkillGap
 )
+
+if TYPE_CHECKING:
+    from src.matching.rubric_prompt import RubricResponse
 
 logger = logging.getLogger(__name__)
 
@@ -268,8 +271,6 @@ class GeminiMatcher:
             logger.warning("GeminiMatcher not available")
             return None
 
-        model_name = self.batch_model_name if use_batch_model else self.model_name
-
         # Build prompt based on whether we have structured requirements
         if structured_requirements:
             prompt = self._build_structured_prompt(
@@ -292,23 +293,7 @@ class GeminiMatcher:
             )
 
         try:
-            rate_limiter = self._batch_rate_limiter if use_batch_model else self._rate_limiter
-            response = rate_limiter.call_with_retry(
-                self.client.models.generate_content,
-                model=model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(
-                    temperature=0.2,  # Low for consistent scoring
-                    # max_output_tokens covers thinking + output tokens for gemini-3-* models.
-                    # The thinking process consumes ~2000-6000 tokens; the full JSON response
-                    # needs ~500-1000 tokens. 8192 reliably provides enough room for both
-                    # (2048 was exhausted by thinking alone; 4096 had 70% truncation rate).
-                    max_output_tokens=8192,
-                    # NOTE: response_mime_type="application/json" intentionally omitted.
-                    # Thinking models (gemini-3-*) return empty arrays in constrained JSON mode.
-                    # clean_json_text() handles extracting JSON from free-form responses.
-                ),
-            )
+            response = self._generate(prompt, use_batch_model)
 
             # Parse response with candidate context for filtering
             result = self._parse_response(response, job_title, recent_roles)
@@ -323,6 +308,55 @@ class GeminiMatcher:
             logger.error(f"GeminiMatcher error for {job_title}: {e}")
 
         return None
+
+    def _generate(self, prompt: str, use_batch_model: bool = False):
+        """One generate_content call with the matching settings and rate limiter."""
+        model_name = self.batch_model_name if use_batch_model else self.model_name
+        rate_limiter = self._batch_rate_limiter if use_batch_model else self._rate_limiter
+        return rate_limiter.call_with_retry(
+            self.client.models.generate_content,
+            model=model_name,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                temperature=0.2,  # Low for consistent scoring
+                # max_output_tokens covers thinking + output tokens for gemini-3-* models.
+                # The thinking process consumes ~2000-6000 tokens; the full JSON response
+                # needs ~500-1000 tokens. 8192 reliably provides enough room for both
+                # (2048 was exhausted by thinking alone; 4096 had 70% truncation rate).
+                max_output_tokens=8192,
+                # NOTE: response_mime_type="application/json" intentionally omitted.
+                # Thinking models (gemini-3-*) return empty arrays in constrained JSON mode.
+                # clean_json_text() handles extracting JSON from free-form responses.
+            ),
+        )
+
+    def rubric_job(
+        self,
+        profile: Dict,
+        job: Dict,
+        prefs: Optional[Dict] = None,
+        use_batch_model: bool = False,
+    ) -> Optional["RubricResponse"]:
+        """Anchor labels for one job under the rubric prompt, or None on failure.
+
+        Not yet used by the pipeline (tasks/tasks-matching-rubric.md, Phase C);
+        scripts/eval_rubric.py calls it to measure the rubric offline.
+        """
+        from src.matching.rubric import load_preferences
+        from src.matching.rubric_prompt import build_rubric_prompt, parse_rubric_response
+
+        if not self.is_available():
+            return None
+        prompt = build_rubric_prompt(profile, job, prefs if prefs is not None else load_preferences())
+        title = job.get("title", "")
+        try:
+            text = _response_text(self._generate(prompt, use_batch_model), title)
+            return parse_rubric_response(text) if text else None
+        except GeminiBillingError:
+            raise
+        except Exception as e:
+            logger.error(f"Rubric match failed for {title}: {e}")
+            return None
 
     def _build_structured_prompt(
         self,
@@ -418,23 +452,9 @@ class GeminiMatcher:
             job_title: Job title for logging
             candidate_titles: List of candidate's recent job titles for filtering gaps
         """
-        # Extract text from response
-        if not response.candidates or not response.candidates[0].content.parts:
-            finish_reason = response.candidates[0].finish_reason if response.candidates else 'unknown'
-            logger.warning(f"Gemini returned no content for {job_title}. Finish reason: {finish_reason}")
+        response_text = _response_text(response, job_title)
+        if not response_text:
             return None
-
-        # Extract text parts only
-        text_parts = []
-        for part in response.candidates[0].content.parts:
-            if hasattr(part, 'text') and part.text:
-                text_parts.append(part.text)
-
-        if not text_parts:
-            logger.warning(f"Gemini response has no text parts for {job_title}")
-            return None
-
-        response_text = "".join(text_parts)
 
         try:
             cleaned = clean_json_text(response_text)
@@ -551,6 +571,24 @@ class GeminiMatcher:
                         return True  # Filter this gap - candidate has it
         
         return False  # Keep this gap - it's legitimate
+
+
+def _response_text(response, job_title: str) -> Optional[str]:
+    """The text parts of a Gemini response, or None (logged) when there are none."""
+    if not response.candidates or not response.candidates[0].content.parts:
+        finish_reason = response.candidates[0].finish_reason if response.candidates else 'unknown'
+        logger.warning(f"Gemini returned no content for {job_title}. Finish reason: {finish_reason}")
+        return None
+
+    text_parts = []
+    for part in response.candidates[0].content.parts:
+        if hasattr(part, 'text') and part.text:
+            text_parts.append(part.text)
+
+    if not text_parts:
+        logger.warning(f"Gemini response has no text parts for {job_title}")
+        return None
+    return "".join(text_parts)
 
 
 def get_gemini_matcher() -> Optional[GeminiMatcher]:
