@@ -274,7 +274,9 @@ def resolve_model_name(matcher: Any) -> str:
     canary's primary check is dead while every run still looks healthy.
     """
     for candidate in (getattr(matcher, "gemini_matcher", None), matcher):
-        name = getattr(candidate, "model_name", None)
+        # With the rubric on, the rubric's model is the one doing the scoring.
+        name = (getattr(matcher, "rubric_enabled", False) is True
+                and getattr(candidate, "rubric_model_name", None)) or getattr(candidate, "model_name", None)
         if name:
             return str(name)
     return "unknown"

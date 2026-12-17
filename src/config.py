@@ -35,6 +35,7 @@ ENV_OVERRIDES: Dict[str, str] = {
     "matching.engine": "MATCHING_ENGINE",
     "matching.high_match_threshold": "MATCHING_HIGH_MATCH_THRESHOLD",
     "matching.rubric.enabled": "MATCHING_RUBRIC_ENABLED",
+    "matching.rubric.model": "MATCHING_RUBRIC_MODEL",
     "matching.rubric.high_match_threshold": "MATCHING_RUBRIC_HIGH_MATCH_THRESHOLD",
     "matching.rubric.digest_min_score": "MATCHING_RUBRIC_DIGEST_MIN_SCORE",
     "matching.repost_rematch_cooldown_days": "MATCHING_REPOST_COOLDOWN_DAYS",

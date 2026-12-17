@@ -113,7 +113,8 @@ frontend/src/
     - **Gates:** US on-site/hybrid (US remote is fine) and contract roles keep 20% of their score: never alerted, order kept.
     - **Two scores:** `total` (alerts, sorting) and `role_score` (the role alone, location aside).
     - **The prompt version joins the engine version** (`1.0.0+rubric-2`): switching on or changing the prompt re-matches instead of reusing cached scores, the match cache only reuses same-version scores, and the canary starts a new baseline (`canary.scoring_epoch`).
-    - **Different scale:** with it on, `matching.rubric.high_match_threshold` (0.80) and `matching.rubric.digest_min_score` (65) replace the usual bars (`src/matching/thresholds.py`).
+    - **Different scale:** with it on, `matching.rubric.high_match_threshold` and `matching.rubric.digest_min_score` replace the usual bars (`src/matching/thresholds.py`); grade cut-offs follow the alert threshold (`grade_cutoffs`).
+    - **Model (`matching.rubric.model`, env `MATCHING_RUBRIC_MODEL`):** production runs **gemini-3.1-flash-lite** with alert 0.75 and digest 60 (since 2026-12-17). On the 120 ratings it ranked as well as gemini-3-flash-preview (0.85 vs 0.84) at about a quarter of the cost (no thinking tokens), but its totals run lower, so its threshold is 75, not 80. **Thresholds belong to a model:** never change the model without re-running `scripts/eval_rubric.py --model X` and `--compare`. A rubric model other than the matching model adds a short hash to the engine version (`1.0.0+rubric-2.ab12`; the columns are VARCHAR(20)).
     - **Profile:** every caller builds the candidate with `rubric_profile(parsed)`, the same function the offline evaluation uses.
 
 ## Common Tasks

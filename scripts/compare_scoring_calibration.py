@@ -136,9 +136,10 @@ class UsageRecorder:
 
     def cost(self):
         pin, out, think = self.totals()
-        # Thinking tokens are billed at the output rate. Some SDK versions fold
-        # them into candidates_token_count already; guard against double count.
-        billed_out = out if think and think <= out else out + think
+        # Thinking tokens bill at the output rate, and the API reports them apart
+        # from candidates_token_count. (A guard here used to drop them whenever
+        # thinking <= output, undercounting; corrected 2026-12-17.)
+        billed_out = out + think
         return (pin / 1e6) * MATCH_MODEL_RATES["in"] + (billed_out / 1e6) * MATCH_MODEL_RATES["out"]
 
 

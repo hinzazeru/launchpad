@@ -45,10 +45,21 @@ GATE_FIELDS: Dict[str, Tuple[str, ...]] = {
 # a gated poor one) but can never come near an alert.
 GATE_FACTOR = 0.2
 
-# Grade cut-offs on `total`. strong_apply (80) is the alert cut-off, chosen from the
-# user's 120 ratings on 2026-12-16 (rubric-2: 24 of 30 alerts were apply+, against 20 of
-# 40 for the old score at 85). apply and maybe are still placeholders.
-GRADES = (("strong_apply", 80.0), ("apply", 65.0), ("maybe", 50.0))
+def grade_cutoffs(alert: float):
+    """Grade cut-offs on `total`, anchored on the alert threshold (0-100).
+
+    strong_apply is exactly what alerts, so a card's grade and the alert agree.
+    apply starts 15 below it, which is where the weekly digest starts too: that
+    band held 9-10 Apply/Maybe ratings of 14-15 jobs for both models tested
+    (tasks/tasks-matching-rubric.md). maybe, 30 below, is still a placeholder.
+    """
+    return (("strong_apply", alert), ("apply", alert - 15.0), ("maybe", alert - 30.0))
+
+
+# For gemini-3-flash-preview, alerting at 80 (24 of 30 alerts apply+ on the 120
+# ratings). gemini-3.1-flash-lite runs lower and alerts at 75; the engine passes
+# grade_cutoffs(configured threshold), so this default only serves direct callers.
+GRADES = grade_cutoffs(80.0)
 
 
 @lru_cache(maxsize=1)

@@ -149,6 +149,13 @@ class JobMatcher:
         if self.rubric_enabled:
             from src.matching.rubric_prompt import RUBRIC_PROMPT_VERSION
             self.engine_version = f"{self.engine_version}+{RUBRIC_PROMPT_VERSION}"
+            # A rubric model other than the matching model scores on its own
+            # scale, so it gets its own version too. A short hash, because
+            # engine versions live in VARCHAR(20) columns: "1.0.0+rubric-2.ab12".
+            rubric_model = getattr(self.gemini_matcher, "rubric_model_name", None)
+            if isinstance(rubric_model, str) and rubric_model != self.gemini_matcher.model_name:
+                import hashlib
+                self.engine_version += "." + hashlib.sha1(rubric_model.encode()).hexdigest()[:4]
 
         # Load domain relationships for partial credit scoring
         self.domain_relationships = self._load_domain_relationships()
@@ -321,8 +328,9 @@ class JobMatcher:
         component scores carry the nearest rubric category, scaled to 0-100.
         `rubric` holds the breakdown, saved to match_rubric_scores.
         """
-        from src.matching.rubric import ROLE_CATEGORIES, score_rubric
+        from src.matching.rubric import ROLE_CATEGORIES, grade_cutoffs, score_rubric
         from src.matching.rubric_prompt import RUBRIC_PROMPT_VERSION, profile_from_resume
+        from src.matching.thresholds import get_high_match_threshold
 
         response = self.gemini_matcher.rubric_job(
             profile_from_resume(resume),
@@ -332,7 +340,8 @@ class JobMatcher:
         if response is None:
             return None  # match_job turns this into GeminiUnavailableError
         scored = score_rubric(response.anchors, job.location, job.salary, job.company,
-                              posted_pay=response.posted_pay)
+                              posted_pay=response.posted_pay,
+                              cutoffs=grade_cutoffs(get_high_match_threshold(self.config) * 100))
 
         def pct(category):
             return round(100.0 * scored.points[category] / max(ROLE_CATEGORIES[category].values()), 1)

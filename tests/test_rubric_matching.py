@@ -210,3 +210,69 @@ def test_top_match_line_without_rubric_is_unchanged_apart_from_escaping():
     from backend.services.webapp_scheduler import format_top_match
     assert format_top_match(2, {"title": "Senior PM", "company": "Acme", "score": 90}) == \
         ["2. Senior PM @ Acme (90%)"]
+
+
+# --- a separate rubric model ------------------------------------------------------------------
+
+def make_matcher_with_model(rubric_model, threshold=None, rubric_response=None):
+    values = {"matching.rubric.enabled": True}
+    if threshold is not None:
+        values["matching.rubric.high_match_threshold"] = threshold
+    with patch("src.matching.engine.get_config") as mock_cfg, \
+         patch("src.matching.gemini_matcher.GeminiMatcher") as MockGM:
+        cfg = config(True)
+        cfg.get.side_effect = lambda key, default=None: values.get(key, default)
+        mock_cfg.return_value = cfg
+        gm = MagicMock()
+        gm.is_available.return_value = True
+        gm.model_name = "gemini-3-flash-preview"
+        gm.rubric_model_name = rubric_model
+        gm.rubric_job.return_value = rubric_response
+        MockGM.return_value = gm
+        return JobMatcher()
+
+
+def test_a_different_rubric_model_gets_its_own_short_engine_version():
+    same = make_matcher_with_model("gemini-3-flash-preview")
+    other = make_matcher_with_model("gemini-3.1-flash-lite")
+    assert same.engine_version == f"1.0.0+{RUBRIC_PROMPT_VERSION}"
+    assert other.engine_version.startswith(same.engine_version + ".")
+    assert len(other.engine_version) <= 20  # stored in VARCHAR(20) columns
+    assert scoring_epoch(other.engine_version) != scoring_epoch(same.engine_version)
+
+
+def test_grades_follow_the_configured_alert_threshold(resume_and_job):
+    resume, job = resume_and_job
+    # neutral domain and one stretch: a total between the two thresholds
+    anchors = {"domain": "neutral", "requirements": "one_stretch"}
+    at_75 = make_matcher_with_model("gemini-3.1-flash-lite", 0.75, response(**anchors)).match_job(resume, job)
+    at_90 = make_matcher_with_model("gemini-3.1-flash-lite", 0.90, response(**anchors)).match_job(resume, job)
+    assert 75 <= at_75["ai_match_score"] < 90
+    assert at_75["rubric"]["grade"] == "strong_apply"   # alerts, so graded the same
+    assert at_90["rubric"]["grade"] == "apply"
+
+
+def test_rubric_calls_go_to_the_rubric_model():
+    from src.matching.gemini_matcher import GeminiMatcher
+    gm = object.__new__(GeminiMatcher)
+    gm.model_name, gm.batch_model_name, gm.rubric_model_name = "main", "batch", "rubric"
+    seen = []
+    limiter = MagicMock()
+    limiter.call_with_retry.side_effect = lambda fn, **kw: seen.append(kw["model"])
+    gm._rate_limiter = gm._batch_rate_limiter = gm._rubric_rate_limiter = limiter
+    gm.client = MagicMock()
+    gm._generate("p")
+    gm._generate("p", use_batch_model=True)
+    gm._generate("p", rubric=True)
+    assert seen == ["main", "batch", "rubric"]
+
+
+def test_canary_names_the_rubric_model_when_the_rubric_is_on():
+    from src.matching.canary import resolve_model_name
+    matcher = MagicMock()
+    matcher.gemini_matcher.model_name = "gemini-3-flash-preview"
+    matcher.gemini_matcher.rubric_model_name = "gemini-3.1-flash-lite"
+    matcher.rubric_enabled = True
+    assert resolve_model_name(matcher) == "gemini-3.1-flash-lite"
+    matcher.rubric_enabled = False
+    assert resolve_model_name(matcher) == "gemini-3-flash-preview"

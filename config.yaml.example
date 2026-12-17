@@ -64,10 +64,14 @@ matching:
   # two values below replace high_match_threshold and the digest's min_score.
   rubric:
     enabled: false
-    # Chosen from 120 rated jobs: 24 of 30 alerts were worth applying to.
-    high_match_threshold: 0.80
-    # 65-79 held 14 of the 120, 10 of them rated Apply or Maybe.
-    digest_min_score: 65
+    # Model for the rubric call; defaults to gemini.matcher.model. Each model has
+    # its own scale, so the thresholds below go with the model. Measured on 120
+    # rated jobs (scripts/eval_rubric.py --compare):
+    #   gemini-3-flash-preview: alert 0.80, digest 65 (24 of 30 alerts apply+)
+    #   gemini-3.1-flash-lite:  alert 0.75, digest 60 (21-22 of 29), ~1/4 the cost
+    model: gemini-3.1-flash-lite
+    high_match_threshold: 0.75
+    digest_min_score: 60
 
   # Enable strict 24-hour freshness validation
   enforce_24h_freshness: true

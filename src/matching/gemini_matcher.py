@@ -230,6 +230,11 @@ class GeminiMatcher:
                 )
                 self._rate_limiter = get_rate_limiter(self.model_name)
                 self._batch_rate_limiter = get_rate_limiter(self.batch_model_name)
+                # The rubric can run on its own model (matching.rubric.model):
+                # gemini-3.1-flash-lite ranked as well as 3-flash-preview on the
+                # user's ratings at about a quarter of the cost (2026-12-17).
+                self.rubric_model_name = self.config.get("matching.rubric.model") or self.model_name
+                self._rubric_rate_limiter = get_rate_limiter(self.rubric_model_name)
                 logger.info(f"GeminiMatcher initialized with model: {self.model_name}")
             except Exception as e:
                 logger.error(f"Failed to initialize GeminiMatcher: {e}")
@@ -309,10 +314,14 @@ class GeminiMatcher:
 
         return None
 
-    def _generate(self, prompt: str, use_batch_model: bool = False):
+    def _generate(self, prompt: str, use_batch_model: bool = False, rubric: bool = False):
         """One generate_content call with the matching settings and rate limiter."""
-        model_name = self.batch_model_name if use_batch_model else self.model_name
-        rate_limiter = self._batch_rate_limiter if use_batch_model else self._rate_limiter
+        if rubric:
+            model_name, rate_limiter = self.rubric_model_name, self._rubric_rate_limiter
+        elif use_batch_model:
+            model_name, rate_limiter = self.batch_model_name, self._batch_rate_limiter
+        else:
+            model_name, rate_limiter = self.model_name, self._rate_limiter
         return rate_limiter.call_with_retry(
             self.client.models.generate_content,
             model=model_name,
@@ -335,7 +344,6 @@ class GeminiMatcher:
         profile: Dict,
         job: Dict,
         prefs: Optional[Dict] = None,
-        use_batch_model: bool = False,
     ) -> Optional["RubricResponse"]:
         """Anchor labels for one job under the rubric prompt, or None on failure.
 
@@ -350,7 +358,7 @@ class GeminiMatcher:
         prompt = build_rubric_prompt(profile, job, prefs if prefs is not None else load_preferences())
         title = job.get("title", "")
         try:
-            text = _response_text(self._generate(prompt, use_batch_model), title)
+            text = _response_text(self._generate(prompt, rubric=True), title)
             return parse_rubric_response(text) if text else None
         except GeminiBillingError:
             raise
