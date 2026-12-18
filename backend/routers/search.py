@@ -24,13 +24,17 @@ from src.database.models import Resume, JobPosting, MatchResult, ScheduledSearch
 from src.importers.provider_factory import get_job_provider
 from src.matching.engine import JobMatcher
 from src.matching.thresholds import count_high_matches
-from src.integrations.gemini_client import get_gemini_reranker
 from backend.services.matcher_service import get_job_matcher
 from src.resume.parser import ResumeParser
 from backend.limiter import limiter
 from backend.routers.analytics import clear_cache as clear_analytics_cache
 
 logger = logging.getLogger(__name__)
+
+
+def match_score(match: Dict[str, Any]) -> float:
+    """A match's 0-1 score: the Gemini (or rubric) score is the ranking."""
+    return match.get('overall_score', 0)
 
 router = APIRouter()
 
@@ -53,7 +57,6 @@ class SearchStage(str, Enum):
     FETCHING = "fetching"
     IMPORTING = "importing"
     MATCHING = "matching"
-    EXPORTING = "exporting"
     COMPLETED = "completed"
     ERROR = "error"
 
@@ -67,7 +70,6 @@ class JobSearchRequest(BaseModel):
     work_arrangement: Optional[str] = Field(default=None, description="Remote, Hybrid, On-site")
     max_results: int = Field(default=25, ge=1, le=100, description="Maximum jobs to fetch")
     resume_filename: str = Field(..., description="Resume filename from library")
-    export_to_sheets: bool = Field(default=True, description="Export results to Google Sheets")
 
 
 class SearchDefaults(BaseModel):
@@ -89,7 +91,6 @@ class SearchProgress(BaseModel):
     jobs_imported: Optional[int] = None
     matches_found: Optional[int] = None
     high_matches: Optional[int] = None
-    exported_count: Optional[int] = None
     error: Optional[str] = None
 
 
@@ -118,11 +119,9 @@ class SearchResult(BaseModel):
     jobs_imported: int
     jobs_matched: int
     high_matches: int
-    exported_to_sheets: int
     duration_seconds: float
     top_matches: List[TopMatch]
     fetched_jobs: List[TopMatch] = []
-    sheets_url: Optional[str] = None
     gemini_stats: Optional[GeminiStatsResponse] = None
 
 
@@ -253,9 +252,8 @@ async def search_jobs(request: Request, job_req: JobSearchRequest):
     1. INITIALIZING (0-10%): Validate inputs, load resume
     2. FETCHING (10-40%): Call the LinkedIn job provider
     3. IMPORTING (40-50%): Save jobs to database
-    4. MATCHING (50-80%): Run NLP matching + Gemini rerank
-    5. EXPORTING (80-95%): Export to Google Sheets
-    6. COMPLETED (100%): Return final results
+    4. MATCHING (50-95%): Run Gemini matching
+    5. COMPLETED (100%): Return final results
     """
 
     async def generate_progress() -> AsyncGenerator[str, None]:
@@ -518,7 +516,6 @@ async def search_jobs(request: Request, job_req: JobSearchRequest):
                 jobs_imported=0,
                 matches_found=0,
                 high_matches=0,
-                exported_count=0
             ))
             return
 
@@ -658,33 +655,6 @@ async def search_jobs(request: Request, job_req: JobSearchRequest):
                     matches_found=len(matches)
                 ))
 
-                # Gemini re-ranking
-                gemini_reranker = get_gemini_reranker()
-                if matches and gemini_reranker and gemini_reranker.is_available():
-                    try:
-                        with perf_logger.time('gemini_rerank'):
-                            matches = gemini_reranker.rerank_matches(
-                                matches=matches,
-                                resume_skills=resume.skills or [],
-                                experience_years=resume.experience_years or 0,
-                                resume_domains=resume.domains or []
-                            )
-                        perf_logger.record_count('gemini_calls', 1)
-                        perf_logger.record_api_call(
-                            call_type='gemini_rerank',
-                            duration_ms=perf_logger.timings.get('gemini_rerank', 0),
-                            status='success',
-                            tokens_used=None # Populate if available
-                        )
-                    except Exception as rerank_error:
-                        logger.warning(f"Gemini re-ranking failed: {rerank_error}")
-                        perf_logger.record_api_call(
-                            call_type='gemini_rerank',
-                            duration_ms=0,
-                            status='error',
-                            error_message=str(rerank_error)
-                        )
-
                 # Save match results to database (reuse effective_resume_id resolved above)
                 resume_id_for_save = effective_resume_id
 
@@ -719,31 +689,13 @@ async def search_jobs(request: Request, job_req: JobSearchRequest):
             ))
             return
 
-        # Sort by blended score
-        # Supports both new AI matching (ai_match_score) and old re-ranker (gemini_score)
-        ai_weight = config.get("matching.gemini_rerank.blend_weights.ai", 0.75)
-        nlp_weight = config.get("matching.gemini_rerank.blend_weights.nlp", 0.25)
+        all_matches.sort(key=match_score, reverse=True)
 
-        def get_blended_score(match):
-            # Check if this is a new AI match (match_engine == 'gemini')
-            if match.get('match_engine') == 'gemini':
-                # New AI matching - overall_score already reflects AI score
-                return match.get('overall_score', 0)
-
-            # Legacy: check for re-ranker score
-            nlp_score = match.get('overall_score', 0)
-            ai_score = match.get('gemini_score')
-            if ai_score is not None:
-                return (ai_score * ai_weight) + (nlp_score * nlp_weight)
-            return nlp_score
-
-        all_matches.sort(key=get_blended_score, reverse=True)
-
-        high_matches = count_high_matches(all_matches, get_blended_score, config)
+        high_matches = count_high_matches(all_matches, match_score, config)
 
         yield send_progress(SearchProgress(
             stage=SearchStage.MATCHING,
-            progress=80,
+            progress=95,
             message=f"Matching complete: {high_matches} high-quality matches",
             jobs_found=jobs_fetched,
             jobs_imported=jobs_imported,
@@ -754,94 +706,7 @@ async def search_jobs(request: Request, job_req: JobSearchRequest):
         match_timer.__exit__(None, None, None)
 
         # ====================================================================
-        # STAGE 5: Export to Google Sheets (80-95%)
-        # ====================================================================
-        export_timer = perf_logger.time('export')
-        export_timer.__enter__()
-        
-        exported_count = 0
-        sheets_url = None
-
-        if job_req.export_to_sheets and all_matches:
-            yield send_progress(SearchProgress(
-                stage=SearchStage.EXPORTING,
-                progress=82,
-                message="Exporting to Google Sheets...",
-                jobs_found=jobs_fetched,
-                jobs_imported=jobs_imported,
-                matches_found=len(all_matches),
-                high_matches=high_matches
-            ))
-
-            try:
-                from src.integrations.sheets_connector import SheetsConnector
-                sheets = SheetsConnector()
-
-                if sheets.enabled:
-                    # Cleanup old entries
-                    try:
-                        sheets.cleanup_old_matches(days=7)
-                    except Exception:
-                        pass
-
-                    # Export matches
-                    exported_count = sheets.export_matches_batch(all_matches)
-
-                    # Get sheets URL
-                    spreadsheet_id = config.get("sheets.spreadsheet_id")
-                    if spreadsheet_id:
-                        sheets_url = f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}"
-
-                    yield send_progress(SearchProgress(
-                        stage=SearchStage.EXPORTING,
-                        progress=95,
-                        message=f"Exported {exported_count} matches to Sheets",
-                        jobs_found=jobs_fetched,
-                        jobs_imported=jobs_imported,
-                        matches_found=len(all_matches),
-                        high_matches=high_matches,
-                        exported_count=exported_count
-                    ))
-                else:
-                    yield send_progress(SearchProgress(
-                        stage=SearchStage.EXPORTING,
-                        progress=95,
-                        message="Google Sheets not configured",
-                        jobs_found=jobs_fetched,
-                        jobs_imported=jobs_imported,
-                        matches_found=len(all_matches),
-                        high_matches=high_matches,
-                        exported_count=0
-                    ))
-
-            except Exception as e:
-                logger.warning(f"Sheets export failed: {e}")
-                yield send_progress(SearchProgress(
-                    stage=SearchStage.EXPORTING,
-                    progress=95,
-                    message=f"Sheets export failed: {str(e)}",
-                    jobs_found=jobs_fetched,
-                    jobs_imported=jobs_imported,
-                    matches_found=len(all_matches),
-                    high_matches=high_matches,
-                    exported_count=0
-                ))
-        else:
-            yield send_progress(SearchProgress(
-                stage=SearchStage.EXPORTING,
-                progress=95,
-                message="Skipping Sheets export",
-                jobs_found=jobs_fetched,
-                jobs_imported=jobs_imported,
-                matches_found=len(all_matches),
-                high_matches=high_matches,
-                exported_count=0
-            ))
-
-        export_timer.__exit__(None, None, None)
-
-        # ====================================================================
-        # STAGE 6: Complete (100%)
+        # STAGE 5: Complete (100%)
         # ====================================================================
         duration = time_module.perf_counter() - start_time
 
@@ -853,7 +718,7 @@ async def search_jobs(request: Request, job_req: JobSearchRequest):
                 company=match.get('company', 'Unknown'),
                 location=match.get('location'),
                 url=match.get('url'),
-                score=round(get_blended_score(match) * 100, 1),
+                score=round(match_score(match) * 100, 1),
                 gemini_score=round(match.get('gemini_score', 0), 1) if match.get('gemini_score') else None
             ))
 
@@ -895,11 +760,9 @@ async def search_jobs(request: Request, job_req: JobSearchRequest):
             jobs_imported=jobs_imported,
             jobs_matched=len(all_matches),
             high_matches=high_matches,
-            exported_to_sheets=exported_count,
             duration_seconds=round(duration, 1),
             top_matches=top_matches,
             fetched_jobs=fetched_jobs,
-            sheets_url=sheets_url,
             gemini_stats=gemini_stats_response
         )
         
@@ -938,7 +801,6 @@ async def search_jobs(request: Request, job_req: JobSearchRequest):
             jobs_imported=jobs_imported,
             matches_found=len(all_matches),
             high_matches=high_matches,
-            exported_count=exported_count
         )
 
         yield f"data: {final_progress.model_dump_json()}\n\n"
@@ -1109,7 +971,6 @@ async def start_search_job(
         work_arrangement=job_req.work_arrangement,
         max_results=job_req.max_results,
         resume_filename=job_req.resume_filename,
-        export_to_sheets=job_req.export_to_sheets,
         trigger_source='manual',
         expires_at=datetime.now(timezone.utc) + timedelta(hours=24)
     )
@@ -1151,7 +1012,6 @@ async def get_search_status(request: Request, search_id: str, db: Session = Depe
         jobs_imported=search_job.jobs_imported,
         matches_found=search_job.matches_found,
         high_matches=search_job.high_matches,
-        exported_count=search_job.exported_count,
         result=search_job.result if search_job.status == 'completed' else None,
         error=search_job.error if search_job.status == 'failed' else None,
         created_at=search_job.created_at,
@@ -1177,7 +1037,6 @@ async def list_recent_search_jobs(request: Request, limit: int = 10, db: Session
                 jobs_imported=job.jobs_imported,
                 matches_found=job.matches_found,
                 high_matches=job.high_matches,
-                exported_count=job.exported_count,
                 result=job.result if job.status == 'completed' else None,
                 error=job.error if job.status == 'failed' else None,
                 created_at=job.created_at,
@@ -1421,7 +1280,7 @@ async def _execute_search_job_async(search_id: str):
             search_job.status = 'completed'
             search_job.result = SearchResult(
                 success=True, jobs_fetched=0, jobs_imported=0, jobs_matched=0,
-                high_matches=0, exported_to_sheets=0, duration_seconds=0,
+                high_matches=0, duration_seconds=0,
                 top_matches=[], fetched_jobs=[]
             ).model_dump()
             update_progress('completed', 100, 'No jobs found matching criteria',
@@ -1528,22 +1387,6 @@ async def _execute_search_job_async(search_id: str):
                 update_progress('matching', 65, f"Found {len(matches)} matches, running AI analysis...",
                                jobs_found=jobs_fetched, jobs_imported=jobs_imported, matches_found=len(matches))
 
-                # Cancellation checkpoint: before expensive Gemini re-ranking
-                _check_cancelled(db, search_job)
-
-                # Gemini re-ranking
-                gemini_reranker = get_gemini_reranker()
-                if matches and gemini_reranker and gemini_reranker.is_available():
-                    try:
-                        matches = gemini_reranker.rerank_matches(
-                            matches=matches,
-                            resume_skills=resume.skills or [],
-                            experience_years=resume.experience_years or 0,
-                            resume_domains=resume.domains or []
-                        )
-                    except Exception as rerank_error:
-                        logger.warning(f"Gemini re-ranking failed: {rerank_error}")
-
                 # Save matches (reuse effective_resume_id resolved above)
                 resume_id_for_save = effective_resume_id
 
@@ -1572,65 +1415,15 @@ async def _execute_search_job_async(search_id: str):
             db.commit()
             return
 
-        # Sort matches
-        ai_weight = config.get("matching.gemini_rerank.blend_weights.ai", 0.75)
-        nlp_weight = config.get("matching.gemini_rerank.blend_weights.nlp", 0.25)
+        all_matches.sort(key=match_score, reverse=True)
+        high_matches = count_high_matches(all_matches, match_score, config)
 
-        def get_blended_score(match):
-            if match.get('match_engine') == 'gemini':
-                return match.get('overall_score', 0)
-            nlp_score = match.get('overall_score', 0)
-            ai_score = match.get('gemini_score')
-            if ai_score is not None:
-                return (ai_score * ai_weight) + (nlp_score * nlp_weight)
-            return nlp_score
-
-        all_matches.sort(key=get_blended_score, reverse=True)
-        high_matches = count_high_matches(all_matches, get_blended_score, config)
-
-        update_progress('matching', 80, f"Matching complete: {high_matches} high-quality matches",
+        update_progress('matching', 95, f"Matching complete: {high_matches} high-quality matches",
                        jobs_found=jobs_fetched, jobs_imported=jobs_imported,
                        matches_found=len(all_matches), high_matches=high_matches)
 
         # ================================================================
-        # STAGE 5: Export (80-95%)
-        # ================================================================
-        exported_count = 0
-        sheets_url = None
-
-        if search_job.export_to_sheets and all_matches:
-            update_progress('exporting', 82, 'Exporting to Google Sheets...',
-                           jobs_found=jobs_fetched, jobs_imported=jobs_imported,
-                           matches_found=len(all_matches), high_matches=high_matches)
-
-            try:
-                from src.integrations.sheets_connector import SheetsConnector
-                sheets = SheetsConnector()
-
-                if sheets.enabled:
-                    try:
-                        sheets.cleanup_old_matches(days=7)
-                    except Exception:
-                        pass
-
-                    exported_count = sheets.export_matches_batch(all_matches)
-                    spreadsheet_id = config.get("sheets.spreadsheet_id")
-                    if spreadsheet_id:
-                        sheets_url = f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}"
-
-                    update_progress('exporting', 95, f"Exported {exported_count} matches to Sheets",
-                                   jobs_found=jobs_fetched, jobs_imported=jobs_imported,
-                                   matches_found=len(all_matches), high_matches=high_matches,
-                                   exported_count=exported_count)
-            except Exception as e:
-                logger.warning(f"Sheets export failed: {e}")
-                update_progress('exporting', 95, f"Sheets export failed: {str(e)}",
-                               exported_count=0)
-        else:
-            update_progress('exporting', 95, 'Skipping Sheets export', exported_count=0)
-
-        # ================================================================
-        # STAGE 6: Complete (100%)
+        # STAGE 5: Complete (100%)
         # ================================================================
         duration = time_module.perf_counter() - start_time
 
@@ -1642,7 +1435,7 @@ async def _execute_search_job_async(search_id: str):
                 company=match.get('company', 'Unknown'),
                 location=match.get('location'),
                 url=match.get('url'),
-                score=round(get_blended_score(match) * 100, 1),
+                score=round(match_score(match) * 100, 1),
                 gemini_score=round(match.get('gemini_score', 0), 1) if match.get('gemini_score') else None
             ))
 
@@ -1680,11 +1473,9 @@ async def _execute_search_job_async(search_id: str):
             jobs_imported=jobs_imported,
             jobs_matched=len(all_matches),
             high_matches=high_matches,
-            exported_to_sheets=exported_count,
             duration_seconds=round(duration, 1),
             top_matches=top_matches,
             fetched_jobs=fetched_jobs,
-            sheets_url=sheets_url,
             gemini_stats=gemini_stats_response
         )
 
@@ -1693,8 +1484,7 @@ async def _execute_search_job_async(search_id: str):
         search_job.result = result.model_dump()
         update_progress('completed', 100, f"Search complete in {duration:.1f}s",
                        jobs_found=jobs_fetched, jobs_imported=jobs_imported,
-                       matches_found=len(all_matches), high_matches=high_matches,
-                       exported_count=exported_count)
+                       matches_found=len(all_matches), high_matches=high_matches)
 
         logger.info(f"Search job {search_id} completed: {high_matches} high matches in {duration:.1f}s")
 

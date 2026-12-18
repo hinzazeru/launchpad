@@ -28,7 +28,6 @@ import {
   FileText,
   BarChart3,
   Clock,
-  ArrowRight,
   RefreshCw,
   Calendar,
   AlertTriangle,
@@ -69,7 +68,6 @@ const STAGES: { key: SearchStage; label: string; icon: typeof Search }[] = [
   { key: 'fetching', label: 'Fetching Jobs', icon: Search },
   { key: 'importing', label: 'Importing', icon: Building2 },
   { key: 'matching', label: 'Matching', icon: BarChart3 },
-  { key: 'exporting', label: 'Exporting', icon: ExternalLink },
   { key: 'completed', label: 'Complete', icon: CheckCircle2 },
 ];
 
@@ -253,32 +251,6 @@ function ResultsPanel({ result }: { result: SearchResult }) {
         </TabsContent>
       </Tabs>
 
-      {/* Sheets Link */}
-      {result.sheets_url && result.exported_to_sheets > 0 && (
-        <Card className="bg-blue-50 border-blue-200 dark:bg-blue-950 dark:border-blue-800">
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="p-2 bg-blue-100 dark:bg-blue-900 rounded-lg">
-                  <ExternalLink className="h-5 w-5 text-blue-600 dark:text-blue-400" />
-                </div>
-                <div>
-                  <div className="font-medium text-blue-900 dark:text-blue-100">Exported to Google Sheets</div>
-                  <div className="text-sm text-blue-700 dark:text-blue-300">
-                    {result.exported_to_sheets} matches saved to spreadsheet
-                  </div>
-                </div>
-              </div>
-              <Button variant="outline" className="border-blue-300 hover:bg-blue-100 text-blue-700" asChild>
-                <a href={result.sheets_url} target="_blank" rel="noopener noreferrer">
-                  Open Sheets
-                  <ArrowRight className="h-4 w-4 ml-2" />
-                </a>
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
-      )}
     </div>
   );
 }
@@ -349,7 +321,6 @@ export function GetJobs() {
   const [workArrangement, setWorkArrangement] = useState('');
   const [maxResults, setMaxResults] = useState(20);
   const [selectedResume, setSelectedResume] = useState('');
-  const [exportToSheets, setExportToSheets] = useState(true);
 
   // Search state from global store (persists across navigation)
   const {
@@ -455,7 +426,6 @@ export function GetJobs() {
       work_arrangement: workArrangement && workArrangement !== '__any__' ? workArrangement : undefined,
       max_results: maxResults,
       resume_filename: selectedResume,
-      export_to_sheets: exportToSheets,
     };
 
     try {
@@ -499,7 +469,7 @@ export function GetJobs() {
     } finally {
       setAbortController(null);
     }
-  }, [keyword, location, jobType, experienceLevel, workArrangement, maxResults, selectedResume, exportToSheets, defaults, toast, abortController, setAbortController, startSearch, updateFromJobProgress, setResult, setError]);
+  }, [keyword, location, jobType, experienceLevel, workArrangement, maxResults, selectedResume, defaults, toast, abortController, setAbortController, startSearch, updateFromJobProgress, setResult, setError]);
 
   const handleReset = useCallback(() => {
     resetSearch();
@@ -713,21 +683,6 @@ export function GetJobs() {
                     )}
                   </div>
 
-                  {/* Export to Sheets */}
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      id="exportToSheets"
-                      checked={exportToSheets}
-                      onChange={(e) => setExportToSheets(e.target.checked)}
-                      disabled={isSearching}
-                      className="h-4 w-4 rounded border-gray-300"
-                    />
-                    <label htmlFor="exportToSheets" className="text-sm">
-                      Export results to Google Sheets
-                    </label>
-                  </div>
-
                   {/* Search Button */}
                   <Button
                     onClick={handleSearch}
@@ -829,12 +784,6 @@ export function GetJobs() {
                                 <div className="text-center">
                                   <div className="text-2xl font-bold text-green-600">{progress.high_matches}</div>
                                   <div className="text-xs text-muted-foreground">High Matches</div>
-                                </div>
-                              )}
-                              {progress.exported_count !== undefined && (
-                                <div className="text-center">
-                                  <div className="text-2xl font-bold">{progress.exported_count}</div>
-                                  <div className="text-xs text-muted-foreground">Exported</div>
                                 </div>
                               )}
                             </div>

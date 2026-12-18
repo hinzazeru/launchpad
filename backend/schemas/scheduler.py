@@ -21,7 +21,6 @@ class ScheduleBase(BaseModel):
     work_arrangement: Optional[str] = Field(default=None, description="Work arrangement filter")
     max_results: int = Field(default=25, ge=1, le=100, description="Maximum jobs to fetch")
     resume_filename: str = Field(..., description="Resume filename from library")
-    export_to_sheets: bool = Field(default=True, description="Export results to Google Sheets")
     max_retries: int = Field(default=2, ge=0, le=5, description="Max retries on failure")
     retry_delay_minutes: int = Field(default=10, ge=5, le=60, description="Retry delay in minutes")
     enabled: bool = Field(default=True, description="Whether schedule is active")
@@ -75,7 +74,6 @@ class ScheduleUpdate(BaseModel):
     work_arrangement: Optional[str] = None
     max_results: Optional[int] = Field(default=None, ge=1, le=100)
     resume_filename: Optional[str] = None
-    export_to_sheets: Optional[bool] = None
     max_retries: Optional[int] = Field(default=None, ge=0, le=5)
     retry_delay_minutes: Optional[int] = Field(default=None, ge=5, le=60)
     enabled: Optional[bool] = None

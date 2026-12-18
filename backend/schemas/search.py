@@ -23,7 +23,6 @@ class SearchJobCreate(BaseModel):
     work_arrangement: Optional[str] = Field(default=None, description="Work arrangement filter (remote, hybrid, onsite)")
     max_results: int = Field(default=25, ge=1, le=100, description="Maximum jobs to fetch")
     resume_filename: str = Field(..., description="Resume filename from library")
-    export_to_sheets: bool = Field(default=True, description="Export results to Google Sheets")
 
 
 class SearchJobStartResponse(BaseModel):
@@ -45,7 +44,7 @@ class SearchJobProgress(BaseModel):
     """
     search_id: str = Field(..., description="UUID of the search job")
     status: str = Field(..., description="Current status: pending, running, completed, failed")
-    stage: str = Field(..., description="Current pipeline stage: initializing, fetching, importing, matching, exporting, completed, error")
+    stage: str = Field(..., description="Current pipeline stage: initializing, fetching, importing, matching, completed, error")
     progress: int = Field(..., ge=0, le=100, description="Progress percentage 0-100")
     message: Optional[str] = Field(default=None, description="Human-readable progress message")
 
@@ -54,7 +53,6 @@ class SearchJobProgress(BaseModel):
     jobs_imported: Optional[int] = Field(default=None, description="Jobs imported to database")
     matches_found: Optional[int] = Field(default=None, description="Total matches generated")
     high_matches: Optional[int] = Field(default=None, description="High quality matches (85%+)")
-    exported_count: Optional[int] = Field(default=None, description="Jobs exported to Google Sheets")
 
     # Final result (only when status='completed')
     result: Optional[dict] = Field(default=None, description="Full SearchResult when completed")

@@ -83,10 +83,10 @@
                    ▼
           ┌──────────────────────────────────────────────────────────────┐
           │                      OUTPUT & NOTIFICATION                   │
-          │  ┌──────────────┐   ┌──────────────┐   ┌──────────────┐      │
-          │  │  Web UI      │   │ Telegram     │   │ Google Sheets│      │
-          │  │  (Dashboard) │   │ (Push Notif) │   │ (Export)     │      │
-          │  └──────────────┘   └──────────────┘   └──────────────┘      │
+          │  ┌──────────────┐   ┌──────────────┐                         │
+          │  │  Web UI      │   │ Telegram     │                         │
+          │  │  (Dashboard) │   │ (Push Notif) │                         │
+          │  └──────────────┘   └──────────────┘                         │
           └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -124,8 +124,8 @@
 | **Analytics Router** | `backend/routers/analytics.py` | Aggregates system metrics and performance data |
 | **Performance Logger** | `src/services/performance_logger.py` | Tracks API latency and success rates |
 | **Bullet Router** | `backend/routers/bullets.py` | Manages saved/liked bullet rewrites |
-| **Telegram Bot** | `src/bot/telegram_bot.py` | Command handling, user interaction |
-| **Job Scheduler** | `src/scheduler/job_scheduler.py` | Automated background scheduling |
+| **Scheduler** | `backend/services/webapp_scheduler.py` | Scheduled searches (APScheduler), Telegram alerts, weekly digest |
+| **Telegram Sender** | `src/notifications/telegram_sender.py` | Sends alert messages (no interactive bot) |
 | **API Importer** | `src/importers/brightdata_provider.py` | Fetch jobs from Bright Data |
 | **BrightData Importer** | `src/importers/brightdata_provider.py` | Fetch jobs from Bright Data |
 | **Job Enrichment** | `src/importers/enrichment.py` | Parallel Gemini extraction (domains, summaries, requirements) |
@@ -139,7 +139,6 @@
 | Component | Type | Data Stored |
 |-----------|------|-------------|
 | **Database** | SQLite (local) / PostgreSQL (Railway) | Jobs, Resumes, Match Results, Liked Bullets, Perf Logs |
-| **Google Sheets** | External | Job Matches (≥70%), All Jobs (Logs) |
 | **Config** | `config.yaml` + env vars | Settings, profiles, schedule. Env vars override YAML (see `ENV_OVERRIDES` in `src/config.py`) |
 
 ## Data Flow Sequences
@@ -175,11 +174,9 @@
    ├── Calculate Match Scores:
    │   ├── Skills (NLP Semantic Similarity)
    │   └── Experience (Years alignment)
-   ├── Re-rank using Gemini AI (if enabled)
    └── Store high-quality matches
 
-6. EXPORTING & COMPLETION
-   ├── Export to Google Sheets (if selected)
+6. COMPLETION
    ├── Return final `SearchResult` object
    ├── Frontend displays: Stats, Top Matches, and Fetched Jobs
    └── Toast notification confirms success
@@ -188,18 +185,17 @@ NOTE: Search continues running even if user navigates away from GetJobs page.
       Returning to the page restores the search state (progress or results).
 ```
 
-### B. Scheduled/Telegram Flow (Background)
+### B. Scheduled Flow (Background)
 
 ```
 1. TRIGGER
-   ├── Manual: /search command
+   ├── Manual: "Run now" on the Schedules page
    └── Automatic: Schedule (08:00, 12:00, 16:00, 20:00)
 
 2. EXECUTION
    ├── Fetch active profile configuration
    ├── Call Bright Data API
    ├── Import and Match (same core logic as Web App)
-   ├── Export to Sheets
    └── Notify via Telegram (Push Top 5 matches)
 ```
 

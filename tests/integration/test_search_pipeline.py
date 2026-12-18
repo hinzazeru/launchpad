@@ -60,7 +60,6 @@ class TestPipelineHappyPath:
             assert result["success"] is True
             assert result["jobs_fetched"] == 3  # sample_raw_jobs has 3
             assert result["jobs_matched"] >= 0
-            assert result["exported_to_sheets"] == 0  # export_to_sheets=False
 
             # Progress counters populated
             assert job.jobs_found == 3

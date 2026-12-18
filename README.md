@@ -11,7 +11,7 @@ LaunchPad fetches job postings from LinkedIn, matches them against your resume u
 - **Job Fetching** — Pull fresh LinkedIn jobs via Bright Data
 - **Dual-Mode Matching** — NLP matching (free, fast) or Gemini AI matching (richer insights: strengths, concerns, skill gaps)
 - **AI Bullet Rewrites** — Gemini rewrites your resume bullets to align with job requirements; suggestions are saved to avoid re-running expensive LLM calls
-- **Scheduled Searches** — Run job searches on a schedule via the web UI or Telegram bot
+- **Scheduled Searches** — Run job searches on a schedule from the web UI, with Telegram alerts
 - **Analytics Dashboard** — Track match performance, Gemini usage, and search history
 - **Resume Management** — Upload and switch between multiple resume profiles
 
@@ -106,7 +106,6 @@ Key sections:
 | `gemini` | Gemini API key, model selection, rate limits |
 | `scheduling` | Automated search intervals and keyword profiles |
 | `telegram` | Bot token and authorized user ID |
-| `email` / `sheets` | Optional Gmail and Google Sheets integration |
 
 See `config.yaml.example` for full documentation of every option.
 
@@ -142,7 +141,7 @@ See [`docs/RAILWAY_DEPLOYMENT.md`](docs/RAILWAY_DEPLOYMENT.md) for the full guid
 
 ```
 backend/          FastAPI app (routers, schemas, pipeline)
-src/              Core library (matching, importers, database, bot)
+src/              Core library (matching, importers, database, notifications)
 frontend/         React/TypeScript web app
 data/             Resume files, skill dictionaries, domain expertise
 docs/             Architecture and deployment guides

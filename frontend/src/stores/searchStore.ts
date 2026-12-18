@@ -67,7 +67,6 @@ export const useSearchStore = create<SearchState>()(
           jobs_imported: jobProgress.jobs_imported,
           matches_found: jobProgress.matches_found,
           high_matches: jobProgress.high_matches,
-          exported_count: jobProgress.exported_count,
         },
         isSearching: jobProgress.status === 'pending' || jobProgress.status === 'running',
         result: jobProgress.result || null,

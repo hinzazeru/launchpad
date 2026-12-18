@@ -381,7 +381,6 @@ class WebAppScheduler:
         from src.database.models import Resume, JobPosting, MatchResult
         from src.importers.provider_factory import get_job_provider
         from backend.services.matcher_service import get_job_matcher
-        from src.integrations.gemini_client import get_gemini_reranker
         from src.resume.parser import ResumeParser
         from src.services.performance_logger import PerformanceLogger
         
@@ -608,22 +607,6 @@ class WebAppScheduler:
                     matcher.match_jobs, resume, all_jobs, min_score=0.0
                 )
                 
-                # Gemini re-ranking
-                gemini_reranker = get_gemini_reranker()
-                if matches and gemini_reranker and gemini_reranker.is_available():
-                    try:
-                        with perf_logger.time('gemini_rerank'):
-                            matches = await asyncio.to_thread(
-                                gemini_reranker.rerank_matches,
-                                matches=matches,
-                                resume_skills=resume.skills or [],
-                                experience_years=resume.experience_years or 0,
-                                resume_domains=resume.domains or []
-                            )
-                        perf_logger.record_count('gemini_calls', 1)
-                    except Exception as e:
-                        logger.warning(f"Gemini re-ranking failed: {e}")
-                
                 # Save match results
                 resume_id_for_save = resume.id
                 if resume_id_for_save == 0:
@@ -644,21 +627,10 @@ class WebAppScheduler:
                         logger.warning(f"Failed to save matches: {e}")
                         db.rollback()
                 
-                # Sort by blended score
-                ai_weight = config.get("matching.gemini_rerank.blend_weights.ai", 0.75)
-                nlp_weight = config.get("matching.gemini_rerank.blend_weights.nlp", 0.25)
-                
-                def get_blended_score(match):
-                    nlp_score = match.get('overall_score', 0)
-                    ai_score = match.get('gemini_score')
-                    if ai_score is not None:
-                        return (ai_score * ai_weight) + (nlp_score * nlp_weight)
-                    return nlp_score
-                
-                matches.sort(key=get_blended_score, reverse=True)
+                matches.sort(key=lambda m: m.get('overall_score', 0), reverse=True)
                 
                 result['jobs_matched'] = len(matches)
-                result['high_matches'] = count_high_matches(matches, get_blended_score, config)
+                result['high_matches'] = count_high_matches(matches, lambda m: m.get('overall_score', 0), config)
 
                 # Repost counts come from the candidate rows, not the match
                 # dicts, so carry them across by job_id for the notification.
@@ -684,26 +656,11 @@ class WebAppScheduler:
                     {
                         'title': m.get('job_title', 'Unknown'),
                         'company': m.get('company', 'Unknown'),
-                        'score': round(get_blended_score(m) * 100, 1),
+                        'score': round(m.get('overall_score', 0) * 100, 1),
                         'repost_count': repost_counts.get(m.get('job_id'), 0),
                     }
                     for m in matches[:5]
                 ]
-            
-            # ====================================================================
-            # STAGE 5: Export to Google Sheets
-            # ====================================================================
-            if schedule.export_to_sheets and matches:
-                with perf_logger.time('export'):
-                    try:
-                        from src.integrations.sheets_connector import SheetsConnector
-                        sheets = SheetsConnector()
-                        
-                        if sheets.enabled:
-                            sheets.cleanup_old_matches(days=7)
-                            result['exported_count'] = sheets.export_matches_batch(matches)
-                    except Exception as e:
-                        logger.warning(f"Sheets export failed: {e}")
             
             # Record performance metrics with trigger_source
             duration = time_module.perf_counter() - start_time

@@ -17,19 +17,8 @@ ENV_OVERRIDES: Dict[str, str] = {
     "gemini.api_key": "GEMINI_API_KEY",
     "gemini.enabled": "GEMINI_ENABLED",
     "telegram.bot_token": "TELEGRAM_BOT_TOKEN",
-    "telegram.allowed_user_id": "TELEGRAM_ALLOWED_USER_ID",
     "telegram.chat_id": "TELEGRAM_CHAT_ID",
-    "telegram.enabled": "TELEGRAM_ENABLED",
     "webapp.url": "WEBAPP_URL",
-    "sheets.spreadsheet_id": "SHEETS_SPREADSHEET_ID",
-    "sheets.credentials_path": "SHEETS_CREDENTIALS_PATH",
-    "sheets.token_path": "SHEETS_TOKEN_PATH",
-    "sheets.enabled": "SHEETS_ENABLED",
-    "email.enabled": "EMAIL_ENABLED",
-    "email.from_address": "EMAIL_FROM_ADDRESS",
-    "email.to_address": "EMAIL_TO_ADDRESS",
-    "email.credentials_path": "EMAIL_CREDENTIALS_PATH",
-    "email.token_path": "EMAIL_TOKEN_PATH",
     "database.url": "DATABASE_URL",
     "job_provider.provider": "JOB_PROVIDER",
     "matching.engine": "MATCHING_ENGINE",
@@ -287,21 +276,6 @@ class Config:
             )
 
         return weights
-
-    def get_gemini_blend_weights(self) -> Dict[str, float]:
-        """Get Gemini/NLP blend weights for re-ranking.
-
-        Loads from data/matching_weights.json first (git-tracked), then falls back
-        to config.yaml overrides, then hardcoded defaults.
-
-        Returns:
-            Dictionary with 'ai' and 'nlp' blend weights
-        """
-        file_weights = self._load_matching_weights_file().get("gemini_blend_weights", {})
-        return {
-            'ai':  self.get("matching.gemini_rerank.blend_weights.ai",  file_weights.get("ai",  0.75)),
-            'nlp': self.get("matching.gemini_rerank.blend_weights.nlp", file_weights.get("nlp", 0.25)),
-        }
 
     def get_min_match_score(self) -> float:
         """Get minimum match score threshold.

@@ -150,7 +150,7 @@ def make_match(session, job_id, resume_id, match_score=75.0, engine="gemini",
 # ── Shared search client builder ──────────────────────────────────────────────
 
 def make_search_client(Session, fake_resume_dir, mock_provider, mock_matcher,
-                       mock_config, reranker=None):
+                       mock_config):
     """Build a TestClient with search router, rate limiter disabled, and all
     external services patched.  Returns (client, active_patches).
 
@@ -166,7 +166,6 @@ def make_search_client(Session, fake_resume_dir, mock_provider, mock_matcher,
         "backend.routers.search.RESUME_LIBRARY_DIR": fake_resume_dir,
         "backend.routers.search.get_job_provider": MagicMock(return_value=mock_provider),
         "backend.routers.search.get_job_matcher": MagicMock(return_value=mock_matcher),
-        "backend.routers.search.get_gemini_reranker": MagicMock(return_value=reranker),
         "backend.routers.search.get_config": MagicMock(return_value=mock_config),
     }
     ctx = [patch(target, val) for target, val in patches.items()]
@@ -182,14 +181,13 @@ def stop_patches(ctx):
 
 
 def start_search(client, keyword="Senior Engineer", resume="test_resume.md",
-                 location="Canada", max_results=25, export_to_sheets=False):
+                 location="Canada", max_results=25):
     """POST to start a search job and return the response."""
     return client.post("/api/search/jobs/start", json={
         "keyword": keyword,
         "location": location,
         "max_results": max_results,
         "resume_filename": resume,
-        "export_to_sheets": export_to_sheets,
     })
 
 
@@ -331,8 +329,6 @@ def mock_config():
     config.get = MagicMock(side_effect=lambda key, default=None: {
         "matching.engine": "auto",
         "matching.max_job_age_days": 7,
-        "matching.gemini_rerank.blend_weights.ai": 0.75,
-        "matching.gemini_rerank.blend_weights.nlp": 0.25,
         "gemini.enabled": False,
         "gemini.api_key": None,
         "search.default_location": "United States",
@@ -341,6 +337,5 @@ def mock_config():
         "search.default_experience_level": None,
         "search.default_work_arrangement": None,
         "search.default_posted_when": "Past 24 hours",
-        "sheets.spreadsheet_id": None,
     }.get(key, default))
     return config

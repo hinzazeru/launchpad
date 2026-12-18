@@ -91,12 +91,6 @@ matching:
   # Set to 0 to re-score every repost on every run (noisy, and re-pays Gemini).
   repost_rematch_cooldown_days: 30
 
-  # Gemini re-ranking blend weights (for legacy re-ranker)
-  gemini_rerank:
-    blend_weights:
-      ai: 0.75    # Weight for AI score
-      nlp: 0.25   # Weight for NLP score
-
 # Score-drift canary.
 #
 # Matching runs on a PREVIEW Gemini model. Preview models change or retire
@@ -169,36 +163,6 @@ pm_skills:
   - "SaaS"
   - "Mobile Products"
   - "Web Products"
-
-# Email Notification Configuration
-email:
-  enabled: false  # Set to true to enable email notifications
-  service: "gmail"  # Currently only Gmail with OAuth 2.0 is supported
-  credentials_path: "credentials.json"  # Path to Gmail OAuth credentials
-  token_path: "token.json"  # Path to store OAuth token
-
-  # Email content settings
-  from_address: "your-email@gmail.com"
-  to_address: "your-email@gmail.com"
-  subject_template: "New Job Match: {job_title} at {company}"
-
-  # Notification threshold
-  notify_min_score: 0.7  # Only send emails for matches >= this score
-
-# Google Sheets Integration Configuration
-sheets:
-  enabled: false  # Set to true to enable Google Sheets export
-  spreadsheet_id: "YOUR_SPREADSHEET_ID_HERE"  # Get from spreadsheet URL
-  sheet_name: "Job Matches"  # Name of the sheet to export to
-  credentials_path: "credentials.json"  # Reuse Gmail OAuth credentials
-  token_path: "sheets_token.json"  # Path to store Sheets OAuth token
-
-  # Export settings
-  export_min_score: 0.7  # Only export matches >= this score
-  auto_export: true  # Automatically export high matches after matching
-  include_skill_gaps: true  # Include skill gaps column
-  include_matching_skills: true  # Include matching skills column
-  max_skills_display: 10  # Maximum number of skills to display per cell
 
 # Job Scheduling Configuration
 scheduling:
@@ -303,11 +267,11 @@ targeting:
     temperature: 0.35  # Lower = more consistent, higher = more creative
     max_tokens: 2048   # Higher for thinking model (uses tokens for reasoning)
 
-# Telegram Bot Configuration
+# Telegram notifications (scheduled-run alerts, weekly digest, canary).
+# Sent when both are set.
 telegram:
-  enabled: false  # Set to true to enable Telegram bot
   bot_token: "YOUR_BOT_TOKEN_HERE"  # Get from @BotFather on Telegram
-  allowed_user_id: "YOUR_TELEGRAM_USER_ID"  # Your Telegram user ID for security
+  chat_id: "YOUR_TELEGRAM_CHAT_ID"  # Chat that receives the alerts
 
 # Performance Analytics Configuration
 performance:

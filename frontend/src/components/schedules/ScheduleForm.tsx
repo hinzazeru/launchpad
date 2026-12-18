@@ -89,7 +89,6 @@ export function ScheduleForm({ schedule, onClose, onSaved }: ScheduleFormProps) 
     const [workArrangement, setWorkArrangement] = useState(schedule?.work_arrangement || '');
     const [maxResults, setMaxResults] = useState(schedule?.max_results || 25);
     const [selectedResume, setSelectedResume] = useState(schedule?.resume_filename || '');
-    const [exportToSheets, setExportToSheets] = useState(schedule?.export_to_sheets ?? true);
     const [maxRetries, setMaxRetries] = useState(schedule?.max_retries ?? 2);
     const [retryDelayMinutes, setRetryDelayMinutes] = useState(schedule?.retry_delay_minutes ?? 10);
     const [enabled, setEnabled] = useState(schedule?.enabled ?? true);
@@ -155,7 +154,6 @@ export function ScheduleForm({ schedule, onClose, onSaved }: ScheduleFormProps) 
                     work_arrangement: workArrangement || undefined,
                     max_results: maxResults,
                     resume_filename: selectedResume,
-                    export_to_sheets: exportToSheets,
                     max_retries: maxRetries,
                     retry_delay_minutes: retryDelayMinutes,
                     enabled,
@@ -175,7 +173,6 @@ export function ScheduleForm({ schedule, onClose, onSaved }: ScheduleFormProps) 
                     work_arrangement: workArrangement || undefined,
                     max_results: maxResults,
                     resume_filename: selectedResume,
-                    export_to_sheets: exportToSheets,
                     max_retries: maxRetries,
                     retry_delay_minutes: retryDelayMinutes,
                     enabled,
@@ -431,21 +428,6 @@ export function ScheduleForm({ schedule, onClose, onSaved }: ScheduleFormProps) 
                         />
                         <label htmlFor="weekdaysOnly" className="text-sm">
                             Weekdays only (Mon–Fri)
-                        </label>
-                    </div>
-
-                    {/* Export to Sheets */}
-                    <div className="flex items-center gap-2">
-                        <input
-                            type="checkbox"
-                            id="exportToSheets"
-                            checked={exportToSheets}
-                            onChange={(e) => setExportToSheets(e.target.checked)}
-                            disabled={isSaving}
-                            className="h-4 w-4 rounded border-gray-300"
-                        />
-                        <label htmlFor="exportToSheets" className="text-sm">
-                            Export results to Google Sheets
                         </label>
                     </div>
 

@@ -79,7 +79,6 @@ async def create_schedule(request: Request, schedule: ScheduleCreate, db: Sessio
             work_arrangement=schedule.work_arrangement,
             max_results=schedule.max_results,
             resume_filename=schedule.resume_filename,
-            export_to_sheets=schedule.export_to_sheets,
             enabled=schedule.enabled,
             run_times=schedule.run_times,
             timezone=schedule.timezone,

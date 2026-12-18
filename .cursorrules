@@ -1,7 +1,7 @@
 # Cursor AI Rules for LinkedIn Job Matcher
 
 ## Project Context
-This is a Python application that automates LinkedIn job searching, matching jobs against resumes using NLP, and sending notifications via Telegram.
+This is a Python application that automates LinkedIn job searching, matching jobs against resumes using Gemini, and sending alerts via Telegram (no interactive bot).
 
 ## Code Style
 
@@ -21,51 +21,11 @@ This is a Python application that automates LinkedIn job searching, matching job
   from datetime import datetime
   from typing import Optional, List, Dict, Any
 
-  from telegram import Update
   from sqlalchemy.orm import Session
 
   from src.config import get_config
   from src.database.models import MatchResult
   ```
-
-## Telegram Bot Patterns
-
-### Command Handlers
-Always follow this pattern for new commands:
-```python
-async def command_name(self, update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handle /command - brief description.
-
-    Args:
-        update: Telegram update object
-        context: Callback context
-    """
-    if not self._check_authorization(update):
-        await update.message.reply_text("❌ You are not authorized to use this bot.")
-        return
-
-    try:
-        # Command logic here
-        await update.message.reply_text(message, parse_mode='Markdown')
-    except Exception as e:
-        logger.error(f"Error in command: {e}", exc_info=True)
-        await update.message.reply_text(f"❌ Error: {str(e)}")
-```
-
-### Markdown Escaping
-ALWAYS escape dynamic content in Telegram messages:
-```python
-from src.bot.telegram_bot import escape_markdown
-
-# Required for any user-provided or database content
-msg = f"Profile: {escape_markdown(profile_name)}"
-```
-
-### Adding New Commands
-1. Add handler in `__init__()`: `self.application.add_handler(CommandHandler("cmd", self.cmd_command))`
-2. Implement the async method
-3. Update `help_command()` message
-4. Update docs: TELEGRAM_BOT.md, ARCHITECTURE.md, SCHEDULER.md
 
 ## Database Patterns
 
@@ -121,7 +81,6 @@ logger.error("Error occurred", exc_info=True)  # Include traceback
 
 ## Testing
 
-- Run bot locally: `python run_telegram_bot.py`
 - Run demos: `python run_matching_demo.py`
 - Unit tests: `pytest tests/`
 
@@ -129,14 +88,13 @@ logger.error("Error occurred", exc_info=True)  # Include traceback
 
 | Feature Change | Update These Files |
 |---------------|-------------------|
-| New Telegram command | telegram_bot.py, TELEGRAM_BOT.md, ARCHITECTURE.md, SCHEDULER.md |
+| Telegram alert format | webapp_scheduler.py (format_top_match), weekly_digest.py, telegram_sender.py |
 | New config option | config.yaml.example, config.py, relevant docs |
 | Database schema | models.py, crud.py, possibly need migration |
 | Matching algorithm | engine.py, skills_matcher.py, ARCHITECTURE.md |
 
 ## Common Gotchas
 
-1. **Telegram Markdown parsing**: Unescaped `_`, `*`, `[`, `]` in dynamic content will crash the bot
-2. **Event loop conflicts**: Don't use standalone APScheduler with python-telegram-bot's run_polling()
-3. **SQLite in cloud**: Won't persist - use PostgreSQL for production deployments
-4. **Provider costs**: Each API call costs money - profiles use single keywords to minimize calls
+1. **Telegram HTML parsing**: alerts use parse_mode="HTML"; `html.escape()` dynamic content or Telegram rejects the message
+2. **SQLite in cloud**: Won't persist - use PostgreSQL for production deployments
+3. **Provider costs**: Each API call costs money - profiles use single keywords to minimize calls

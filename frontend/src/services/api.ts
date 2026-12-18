@@ -341,7 +341,6 @@ export type SearchStage =
   | 'fetching'
   | 'importing'
   | 'matching'
-  | 'exporting'
   | 'completed'
   | 'cancelled'
   | 'error';
@@ -354,7 +353,6 @@ export interface JobSearchParams {
   work_arrangement?: string;
   max_results: number;
   resume_filename: string;
-  export_to_sheets: boolean;
 }
 
 export interface SearchProgress {
@@ -365,7 +363,6 @@ export interface SearchProgress {
   jobs_imported?: number;
   matches_found?: number;
   high_matches?: number;
-  exported_count?: number;
   error?: string;
 }
 
@@ -391,11 +388,9 @@ export interface SearchResult {
   jobs_imported: number;
   jobs_matched: number;
   high_matches: number;
-  exported_to_sheets: number;
   duration_seconds: number;
   top_matches: TopMatch[];
   fetched_jobs: TopMatch[];
-  sheets_url?: string;
   gemini_stats?: GeminiStats;
 }
 
@@ -417,7 +412,6 @@ export interface SearchJobProgress {
   jobs_imported?: number;
   matches_found?: number;
   high_matches?: number;
-  exported_count?: number;
   result?: SearchResult;
   error?: string;
   created_at: string;
@@ -712,7 +706,6 @@ export interface ScheduledSearch {
   work_arrangement?: string;
   max_results: number;
   resume_filename: string;
-  export_to_sheets: boolean;
   max_retries: number;
   retry_delay_minutes: number;
   enabled: boolean;
@@ -735,7 +728,6 @@ export interface ScheduleCreateParams {
   work_arrangement?: string;
   max_results?: number;
   resume_filename: string;
-  export_to_sheets?: boolean;
   max_retries?: number;
   retry_delay_minutes?: number;
   enabled?: boolean;
@@ -753,7 +745,6 @@ export interface ScheduleUpdateParams {
   work_arrangement?: string;
   max_results?: number;
   resume_filename?: string;
-  export_to_sheets?: boolean;
   max_retries?: number;
   retry_delay_minutes?: number;
   enabled?: boolean;

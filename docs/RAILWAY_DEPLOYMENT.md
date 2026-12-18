@@ -102,7 +102,6 @@ railway variable list --kv --service launchpad
 | `ModuleNotFoundError` | Add missing package to `requirements.txt` and redeploy |
 | OOM / container killed | Reduce workers (currently 1); matching is Gemini-only so no large ML model is loaded |
 | Frontend not served | Ensure `PRODUCTION=true` is set and `frontend/dist/` exists in image |
-| Google Sheets fails | OAuth tokens require local browser flow; disable with `SHEETS_ENABLED=false` |
 | Build fails at frontend | Ensure `frontend/package-lock.json` is committed and not in `.dockerignore` |
 
 ## Data Migration (SQLite to PostgreSQL)

@@ -33,7 +33,6 @@ class TestSchedulerCRUD:
             "run_times": ["08:00", "16:00"],
             "timezone": "America/Toronto",
             "max_results": 25,
-            "export_to_sheets": True,
             "enabled": True,
         }
         response = client.post("/api/scheduler/schedules", json=payload)
