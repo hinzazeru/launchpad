@@ -59,6 +59,12 @@ DIGEST_CATCHUP_JOB_ID = "weekly_digest_catchup"
 # Same reasoning as CANARY_TIMEZONE: not tied to any one schedule's zone.
 DIGEST_TIMEZONE = "America/Toronto"
 
+# Target-company checks: one APScheduler job per check time, ids prefixed so
+# re-registering removes the old set.
+TARGET_JOB_PREFIX = "target_companies_"
+TARGET_TIMEZONE = "America/Toronto"
+DEFAULT_TARGET_CHECK_TIMES = ["07:00", "11:00", "15:00", "19:00", "23:00"]
+
 
 
 def format_top_match(i: int, match: Dict) -> List[str]:
@@ -381,9 +387,9 @@ class WebAppScheduler:
         from src.database.models import Resume, JobPosting, MatchResult
         from src.importers.provider_factory import get_job_provider
         from backend.services.matcher_service import get_job_matcher
-        from src.resume.parser import ResumeParser
+        from src.resume.match_resume import build_match_resume
         from src.services.performance_logger import PerformanceLogger
-        
+
         start_time = time_module.perf_counter()
         config = get_config()
         perf_logger = PerformanceLogger(search_id=search_id)
@@ -415,37 +421,8 @@ class WebAppScheduler:
                 # Compute resume hash for smart rematch detection
                 resume_hash = hashlib.sha256(resume_content.encode()).hexdigest()
 
-                parser = ResumeParser()
-                parsed = parser.parse_auto(resume_content)
-                
-                # Extract skills
-                flat_skills = []
-                for category_skills in parsed.skills.values():
-                    flat_skills.extend(category_skills)
-                
-                # Estimate experience years
-                # Structured start_date/end_date when present, falling back to the
-                # duration string. The previous regex silently skipped any role
-                # ending in "Present" — the current one — understating resume_2026
-                # by 2 years (13.0 vs 15.0). Experience is 25% of the match score.
-                from src.resume.experience import compute_experience_years
-                
-                experience_years = compute_experience_years(parsed.roles)
-                
-                class ParsedResume:
-                    def __init__(self, skills, experience_years, domains=None, job_titles=None):
-                        self.id = 0
-                        self.skills = skills
-                        self.experience_years = experience_years
-                        self.domains = domains or []
-                        self.job_titles = job_titles or []
-
-                # Extract job titles from parsed roles
-                job_titles = [role.title for role in parsed.roles if role.title]
-                resume = ParsedResume(flat_skills, experience_years, [], job_titles)
-                from src.matching.rubric_prompt import rubric_profile
-                resume.rubric_profile = rubric_profile(parsed, experience_years)  # for the matching rubric
-                logger.info(f"Parsed resume: {len(flat_skills)} skills, {experience_years} years")
+                resume = build_match_resume(resume_content)
+                logger.info(f"Parsed resume: {len(resume.skills)} skills, {resume.experience_years} years")
 
                 # Store hash in result for tracking update after success
                 result['_resume_hash'] = resume_hash
@@ -1197,6 +1174,64 @@ class WebAppScheduler:
         finally:
             db.close()
 
+    # ------------------------------------------------------------------
+    # Target companies watch
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _target_check_times() -> List[tuple]:
+        """(hour, minute) pairs for target-company checks; malformed entries are dropped with a warning."""
+        from src.config import get_config
+
+        raw = get_config().get("target_companies.check_times", DEFAULT_TARGET_CHECK_TIMES)
+        if isinstance(raw, str):
+            raw = [t for t in raw.split(",")]
+        times = []
+        for entry in raw or []:
+            try:
+                hour, minute = map(int, str(entry).strip().split(":"))
+                if not (0 <= hour <= 23 and 0 <= minute <= 59):
+                    raise ValueError(entry)
+                times.append((hour, minute))
+            except (ValueError, AttributeError):
+                logger.warning("Invalid target_companies.check_times entry %r; skipped", entry)
+        if not times:
+            logger.warning("No valid target_companies.check_times; using the defaults")
+            times = [tuple(map(int, t.split(":"))) for t in DEFAULT_TARGET_CHECK_TIMES]
+        return sorted(set(times))
+
+    def register_target_jobs(self) -> int:
+        """Register the target-company checks: board feeds at every check time,
+        the paid Bright Data fallback only at the first one of the day.
+
+        Returns the number of jobs registered (0 when disabled).
+        """
+        from src.config import get_config
+
+        for job in self._scheduler.get_jobs():
+            if job.id.startswith(TARGET_JOB_PREFIX):
+                job.remove()
+
+        if not get_config().get("target_companies.enabled", False):
+            logger.info("Target companies watch disabled by config; not registering")
+            return 0
+
+        from backend.services.target_watch import run_target_watch
+
+        tz = ZoneInfo(TARGET_TIMEZONE)
+        times = self._target_check_times()
+        for i, (hour, minute) in enumerate(times):
+            self._scheduler.add_job(
+                func=run_target_watch,
+                trigger=CronTrigger(hour=hour, minute=minute, timezone=tz),
+                kwargs={"include_brightdata": i == 0},
+                id=f"{TARGET_JOB_PREFIX}{hour:02d}{minute:02d}",
+                name=f"Target companies @ {hour:02d}:{minute:02d}",
+            )
+        logger.info("Registered %d target-company checks (%s %s)", len(times),
+                    ", ".join(f"{h:02d}:{m:02d}" for h, m in times), TARGET_TIMEZONE)
+        return len(times)
+
     def _update_next_run(self, schedule_id: int, db: Optional[Session] = None) -> None:
         """Calculate and update the next_run_at for a schedule.
         
@@ -1315,6 +1350,10 @@ def init_scheduler() -> WebAppScheduler:
         scheduler.schedule_digest_catchup()
     except Exception as e:
         logger.warning(f"Could not register weekly digest (non-fatal): {e}")
+    try:
+        scheduler.register_target_jobs()
+    except Exception as e:
+        logger.warning(f"Could not register target-company checks (non-fatal): {e}")
     return scheduler
 
 

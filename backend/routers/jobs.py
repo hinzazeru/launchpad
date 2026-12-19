@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func, or_
 
 from src.database.db import SessionLocal, get_db
-from src.database.models import JobPosting, MatchResult, MatchRubricScore
+from src.database.models import JobPosting, MatchResult, MatchRubricScore, TargetPosting
 from backend.limiter import limiter
 
 router = APIRouter()
@@ -59,6 +59,8 @@ class JobResponse(BaseModel):
     # Matching rubric breakdown (grade, anchors, points, evidence, gates), when
     # the match was scored by the rubric. See src/matching/rubric.py.
     rubric: Optional[Dict] = None
+    # Set when the job's posting has left a target company's careers board
+    closed_at: Optional[datetime] = None
 
     model_config = {"from_attributes": True}
 
@@ -118,6 +120,29 @@ def _rubric_by_match(session: Session, match_ids: List[int]) -> Dict[int, Dict]:
         }
         for r in rows
     }
+
+
+def _closed_by_job(session: Session, job_ids: List[int]) -> Dict[int, datetime]:
+    """When each of these jobs closed, for jobs tracked on a target company's board.
+
+    A job can have several board postings (one title posted in two cities); it's
+    closed only once all of them are.
+    """
+    if not job_ids:
+        return {}
+    rows = (
+        session.query(TargetPosting.job_posting_id, TargetPosting.closed_at)
+        .filter(TargetPosting.job_posting_id.in_(job_ids))
+        .all()
+    )
+    closed: Dict[int, datetime] = {}
+    still_open = set()
+    for job_id, closed_at in rows:
+        if closed_at is None:
+            still_open.add(job_id)
+        elif job_id not in closed or closed_at > closed[job_id]:
+            closed[job_id] = closed_at
+    return {job_id: at for job_id, at in closed.items() if job_id not in still_open}
 
 
 class JobFilters(BaseModel):
@@ -231,6 +256,7 @@ async def list_jobs(
                 break
 
     rubrics = _rubric_by_match(session, [m.id for _, m, _ in unique_results])
+    closed = _closed_by_job(session, [j.id for j, _, _ in unique_results])
     jobs = []
     for job, match, status in unique_results:
         matching_skills = [s for s in (match.matching_skills or []) if s]
@@ -280,6 +306,7 @@ async def list_jobs(
             is_repost=job.is_repost or False,
             repost_count=job.repost_count or 0,
             rubric=rubrics.get(match.id),
+            closed_at=closed.get(job.id),
         ))
 
     from src.matching.thresholds import get_high_match_threshold
@@ -378,6 +405,7 @@ async def get_job(request: Request, job_id: int, session: Session = Depends(get_
         is_repost=job.is_repost or False,
         repost_count=job.repost_count or 0,
         rubric=_rubric_by_match(session, [match.id]).get(match.id),
+        closed_at=_closed_by_job(session, [job.id]).get(job.id),
     )
 
 

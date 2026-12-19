@@ -1,6 +1,6 @@
 import { Link, useLocation } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Target, FolderOpen, Search, Briefcase, BarChart2, Settings, LogOut } from 'lucide-react';
+import { Target, FolderOpen, Search, Briefcase, BarChart2, Settings, LogOut, Building2 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { ModeToggle } from '@/components/mode-toggle';
 import { Button } from '@/components/ui/button';
@@ -30,6 +30,7 @@ export function Layout({ children }: LayoutProps) {
   const navItems = [
     { path: '/',          label: 'Get Jobs',       shortLabel: 'Jobs',      icon: Search    },
     { path: '/matches',   label: 'Matches',        shortLabel: 'Matches',   icon: Briefcase },
+    { path: '/targets',   label: 'Targets',        shortLabel: 'Targets',   icon: Building2 },
     { path: '/analyze',   label: 'Analyze',        shortLabel: 'Analyze',   icon: Target    },
     { path: '/analytics', label: 'Analytics',      shortLabel: 'Analytics', icon: BarChart2 },
     { path: '/library',   label: 'Resume Library', shortLabel: 'Library',   icon: FolderOpen },
@@ -54,15 +55,17 @@ export function Layout({ children }: LayoutProps) {
                   <Link
                     key={path}
                     to={path}
+                    title={label}
+                    aria-label={label}
                     className={cn(
-                      'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors',
+                      'flex items-center gap-2 px-3 lg:px-4 py-2 rounded-lg text-sm font-medium transition-colors',
                       location.pathname === path
                         ? 'bg-primary/10 text-primary'
                         : 'text-muted-foreground hover:text-foreground hover:bg-muted'
                     )}
                   >
                     <Icon className="h-4 w-4" />
-                    {label}
+                    <span className="hidden lg:inline">{label}</span>
                   </Link>
                 ))}
               </nav>

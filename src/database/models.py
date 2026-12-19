@@ -571,3 +571,85 @@ class CalibrationRepeat(Base):
 
     job_posting = relationship("JobPosting")
 
+
+
+class TargetCompany(Base):
+    """A company whose own careers board is watched for new Product roles.
+
+    `source` is the board's system ("greenhouse", "ashby", "smartrecruiters",
+    "rippling"), or "brightdata" for a company with no readable board, where
+    `board` is the company name to filter a LinkedIn search by. `linkedin_name`
+    is the spelling LinkedIn uses, stored on imported jobs so a role found on
+    both the board and LinkedIn is one JobPosting, not two.
+    """
+
+    __tablename__ = "target_companies"
+    __table_args__ = (
+        UniqueConstraint('source', 'board', name='uq_target_companies_source_board'),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(100), nullable=False)
+    linkedin_name = Column(String(255), nullable=True)
+    source = Column(String(20), nullable=False)
+    board = Column(String(200), nullable=False)
+    careers_url = Column(String(500), nullable=True)
+    enabled = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    # When watching (re)started. The first check after it records what is already
+    # open without alerting, except postings the board dates on or after this day.
+    watch_from = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=True)
+    # Set by that first check; cleared when a paused target is resumed
+    baselined_at = Column(DateTime, nullable=True)
+    last_checked_at = Column(DateTime, nullable=True)
+    last_status = Column(String(20), nullable=True)  # 'success' | 'error'
+    last_error = Column(Text, nullable=True)
+    consecutive_failures = Column(Integer, default=0, nullable=False)
+    # Postings on the board at the last successful read; a later empty read
+    # against a non-zero count is treated as a failed fetch, not "all closed"
+    last_job_count = Column(Integer, nullable=True)
+
+    postings = relationship("TargetPosting", back_populates="target_company", cascade="all, delete-orphan")
+
+    def __repr__(self):
+        return f"<TargetCompany(id={self.id}, name='{self.name}', source='{self.source}', board='{self.board}')>"
+
+
+class TargetPosting(Base):
+    """One posting seen on a target company's board.
+
+    Tracked per board posting rather than per JobPosting: job_postings is
+    unique on (title, company), and one company can post the same title in two
+    cities. Closing is tracked here because new tables are free on Postgres and
+    new columns on job_postings are not.
+    """
+
+    __tablename__ = "target_postings"
+    __table_args__ = (
+        UniqueConstraint('target_company_id', 'external_id', name='uq_target_postings_company_external'),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    target_company_id = Column(Integer, ForeignKey("target_companies.id", ondelete="CASCADE"), nullable=False, index=True)
+    external_id = Column(String(200), nullable=False)
+    # SET NULL: the startup duplicate cleanup bulk-deletes job_postings rows
+    job_posting_id = Column(Integer, ForeignKey("job_postings.id", ondelete="SET NULL"), nullable=True, index=True)
+    title = Column(String(255), nullable=False)
+    location = Column(String(255), nullable=True)
+    url = Column(String(500), nullable=True)
+    published_at = Column(DateTime, nullable=True)  # the board's own date
+    first_seen_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
+    last_seen_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
+    missing_count = Column(Integer, default=0, nullable=False)  # consecutive reads it was absent from
+    closed_at = Column(DateTime, nullable=True)
+    # 'baseline' | 'filtered' | 'new' | 'known' | 'below_bar' | 'matched' | 'alerted' | 'error'
+    status = Column(String(20), nullable=False)
+    filter_reason = Column(String(100), nullable=True)
+    match_score = Column(Float, nullable=True)  # 0-100, copied at match time for the alert
+    match_attempts = Column(Integer, default=0, nullable=False)  # failed matching attempts
+
+    target_company = relationship("TargetCompany", back_populates="postings")
+    job_posting = relationship("JobPosting")
+
+    def __repr__(self):
+        return f"<TargetPosting(id={self.id}, title='{self.title}', status='{self.status}')>"

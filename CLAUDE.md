@@ -67,6 +67,14 @@ LaunchPad 💸 is a Python application that automates job discovery by:
     - **Model (`matching.rubric.model`, env `MATCHING_RUBRIC_MODEL`):** production runs **gemini-3.1-flash-lite** with alert 0.75 and digest 60 (since 2026-12-17). On the 120 ratings it ranked as well as gemini-3-flash-preview (0.85 vs 0.84) at about a quarter of the cost (no thinking tokens), but its totals run lower, so its threshold is 75, not 80. **Thresholds belong to a model:** never change the model without re-running `scripts/eval_rubric.py --model X` and `--compare`. A rubric model other than the matching model adds a short hash to the engine version (`1.0.0+rubric-2.ab12`; the columns are VARCHAR(20)).
     - **Profile:** every caller builds the candidate with `rubric_profile(parsed)`, the same function the offline evaluation uses.
 
+20. **Target Companies Watch (behind `target_companies.enabled`, env `TARGET_COMPANIES_ENABLED`)**: The user lists companies on the Targets page; `backend/services/target_watch.py` reads each one's own careers board (Greenhouse, Ashby, SmartRecruiters, Rippling via `src/targets/boards.py`) at `target_companies.check_times` (default 07:00, 11:00, 15:00, 19:00, 23:00 Toronto), or, for companies with no readable board (Revolut), a company-filtered Bright Data search at the first check of the day only. New Product roles (`src/targets/filters.py`: PM roles plus **senior** Product Operations; never Product Marketing/Design/Analyst) in Canada or remote in Canada/US are imported, matched with the rubric and alerted in a **separate** Telegram message at `alert_min_score` (50). Built 2026-12-18 (`tasks/tasks-target-companies.md`).
+    - **First check of a company is silent**: what's already open is recorded as `baseline`, except postings the board dates on/after the later of `target_companies.start_date` (2026-12-18) and the day the company was added or resumed (`watch_from`). Adding or resuming a company never floods alerts.
+    - **Tracked per board posting** (`TargetPosting`), not per `JobPosting`: `job_postings` is unique on title+company and one company can post the same title in two cities. Closing lives there too: new tables are free on Postgres, new columns are not.
+    - **Closed** = missing from 2 successful reads in a row. A failed read, or an empty board after a non-empty one, closes nothing. Bright Data targets never close (a shorter search result isn't a closed role). Matches shows a "Closed" badge once every board posting for a job is closed.
+    - **`posting_date` is when the board was first read**, not the board's own date (which can be months old after an edit), so the 7-day freshness filter doesn't drop new roles. Imports go through `src/importers/job_import.py` with `track_reposts=False` and the target's LinkedIn spelling of the company, so a role found by both sources is one row.
+    - **Same title, two cities** (one `JobPosting`): one alert line listing both places; a later opening of the same title reuses the earlier score instead of re-matching. A role a LinkedIn search already matched is `known`, never re-alerted.
+    - **Matching runs one posting at a time**; a posting that fails 6 checks in a row becomes `error` so it isn't re-billed forever. Gemini being down just leaves postings `new` for the next check.
+    - **Check board names before adding**: the Greenhouse board `wise` and the Ashby board `relay` belong to other companies. The add flow previews the board's jobs for this reason.
 
 ## Common Tasks
 
@@ -104,6 +112,7 @@ When modifying features, these files often need synchronized updates:
 | AI match insights UI | `api.ts` (types), `JobMatches.tsx`, `Dashboard.tsx` |
 | Database schema | `models.py`, `crud.py`, may need migration |
 | Job enrichment pipeline | `enrichment.py`, `brightdata_provider.py` |
+| Target companies watch | `src/targets/` (boards, filters, detect), `backend/services/target_watch.py`, `backend/routers/targets.py`, `register_target_jobs` in `webapp_scheduler.py`, `frontend/src/pages/TargetCompanies.tsx`, `tasks/tasks-target-companies.md` |
 | Web app auth | `backend/auth.py`, `backend/routers/auth.py`, `backend/main.py` (`require_auth`), `frontend/src/components/AuthGate.tsx`, `frontend/src/services/auth.ts`, `.claude/skills/health-check/SKILL.md` |
 
 ## Deployment

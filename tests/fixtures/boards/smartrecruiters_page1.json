@@ -1,0 +1,26 @@
+{
+ "offset": 2,
+ "limit": 2,
+ "totalFound": 3,
+ "content": [
+  {
+   "id": "744000167703897",
+   "name": "Senior Analytics Manager - AML Prevent",
+   "releasedDate": "2026-12-17T15:37:47.715Z",
+   "location": {
+    "city": "London",
+    "country": "gb",
+    "address": "Worship Square, 65 Clifton Street",
+    "postalCode": "EC2A 4JE",
+    "remote": false,
+    "hybrid": true,
+    "hybridDescription": "3 days per week in office",
+    "fullLocation": "London, , United Kingdom"
+   },
+   "company": {
+    "identifier": "Wise",
+    "name": "Wise"
+   }
+  }
+ ]
+}

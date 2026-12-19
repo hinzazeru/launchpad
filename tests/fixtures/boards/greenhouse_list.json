@@ -1,0 +1,29 @@
+{
+ "jobs": [
+  {
+   "absolute_url": "https://job-boards.greenhouse.io/mercury/jobs/6187763004",
+   "location": {
+    "name": "San Francisco, CA, New York, NY, Portland, OR, or Remote within Canada or United States"
+   },
+   "id": 6187763004,
+   "updated_at": "2026-10-28T14:13:33-04:00",
+   "title": "Head of Product - Business Banking",
+   "company_name": "Mercury",
+   "first_published": "2026-09-10T13:37:29-04:00"
+  },
+  {
+   "absolute_url": "https://job-boards.greenhouse.io/mercury/jobs/6143552004",
+   "location": {
+    "name": "San Francisco, CA, New York, NY, Portland, OR, or Remote within Canada or United States"
+   },
+   "id": 6143552004,
+   "updated_at": "2026-10-28T14:13:33-04:00",
+   "title": "Senior Product Designer - Cards & Credit",
+   "company_name": "Mercury",
+   "first_published": "2026-08-13T21:16:04-04:00"
+  }
+ ],
+ "meta": {
+  "total": 2
+ }
+}

@@ -1,0 +1,99 @@
+{
+ "apiVersion": "1",
+ "jobs": [
+  {
+   "id": "6f330039-fb85-4745-8345-ef5dd79aeefc",
+   "title": "Senior Product Manager",
+   "department": "Product",
+   "team": "Product Management",
+   "employmentType": "FullTime",
+   "location": "Toronto, ON",
+   "secondaryLocations": [
+    {
+     "location": "Kitchener-Waterloo, ON",
+     "address": {
+      "postalAddress": {
+       "addressRegion": "Ontario",
+       "addressCountry": "Canada",
+       "addressLocality": "Waterloo"
+      }
+     }
+    }
+   ],
+   "publishedAt": "2026-07-22T15:24:17.179+00:00",
+   "isListed": true,
+   "isRemote": true,
+   "workplaceType": "Hybrid",
+   "address": {
+    "postalAddress": {
+     "addressRegion": "Ontario",
+     "addressCountry": "Canada",
+     "addressLocality": "Toronto"
+    }
+   },
+   "jobUrl": "https://jobs.ashbyhq.com/relayfi/6f330039-fb85-4745-8345-ef5dd79aeefc",
+   "applyUrl": "https://jobs.ashbyhq.com/relayfi/6f330039-fb85-4745-8345-ef5dd79aeefc/application",
+   "descriptionHtml": "<p>Trimmed</p>",
+   "descriptionPlain": "Relay is hiring a product manager to own small-business banking. Relay is hiring a product manager to own small-business banking. Relay is hiring a product manager to own small-business banking. Relay is hiring a product manager to own small-business banking. "
+  },
+  {
+   "id": "c9528183-5a50-4db2-8e8a-9c6707a773f0",
+   "title": "Senior Product Designer",
+   "department": "Design",
+   "team": "Product Design",
+   "employmentType": "FullTime",
+   "location": "Toronto, ON",
+   "secondaryLocations": [],
+   "publishedAt": "2026-10-30T15:50:44.657+00:00",
+   "isListed": true,
+   "isRemote": true,
+   "workplaceType": "Hybrid",
+   "address": {
+    "postalAddress": {
+     "addressRegion": "Ontario",
+     "addressCountry": "Canada",
+     "addressLocality": "Toronto"
+    }
+   },
+   "jobUrl": "https://jobs.ashbyhq.com/relayfi/c9528183-5a50-4db2-8e8a-9c6707a773f0",
+   "applyUrl": "https://jobs.ashbyhq.com/relayfi/c9528183-5a50-4db2-8e8a-9c6707a773f0/application",
+   "descriptionHtml": "<p>Trimmed</p>",
+   "descriptionPlain": "Relay is hiring a product manager to own small-business banking. Relay is hiring a product manager to own small-business banking. Relay is hiring a product manager to own small-business banking. Relay is hiring a product manager to own small-business banking. "
+  },
+  {
+   "id": "00000000-unlisted",
+   "title": "Unlisted Product Manager",
+   "department": "Product",
+   "team": "Product Management",
+   "employmentType": "FullTime",
+   "location": "Toronto, ON",
+   "secondaryLocations": [
+    {
+     "location": "Kitchener-Waterloo, ON",
+     "address": {
+      "postalAddress": {
+       "addressRegion": "Ontario",
+       "addressCountry": "Canada",
+       "addressLocality": "Waterloo"
+      }
+     }
+    }
+   ],
+   "publishedAt": "2026-07-22T15:24:17.179+00:00",
+   "isListed": false,
+   "isRemote": true,
+   "workplaceType": "Hybrid",
+   "address": {
+    "postalAddress": {
+     "addressRegion": "Ontario",
+     "addressCountry": "Canada",
+     "addressLocality": "Toronto"
+    }
+   },
+   "jobUrl": "https://jobs.ashbyhq.com/relayfi/6f330039-fb85-4745-8345-ef5dd79aeefc",
+   "applyUrl": "https://jobs.ashbyhq.com/relayfi/6f330039-fb85-4745-8345-ef5dd79aeefc/application",
+   "descriptionHtml": "<p>Trimmed</p>",
+   "descriptionPlain": "Relay is hiring a product manager to own small-business banking. Relay is hiring a product manager to own small-business banking. Relay is hiring a product manager to own small-business banking. Relay is hiring a product manager to own small-business banking. "
+  }
+ ]
+}

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Optional
 
 from src.database.db import SessionLocal
-from src.database.models import JobPosting, MatchResult, Resume, ScheduledSearch
+from src.database.models import JobPosting, MatchResult, Resume
 from src.matching.skill_extractor import extract_salary_from_description
 from backend.auth import admin_token, secrets_match
 from backend.limiter import limiter
@@ -32,21 +32,12 @@ def _scheduled_rubric_profile(db) -> Optional[dict]:
     most recently run enabled schedule; None when there isn't one.
     """
     from src.matching.rubric_prompt import rubric_profile
+    from src.resume.match_resume import scheduled_resume_file
     from src.resume.parser import ResumeParser
 
-    schedule = (
-        db.query(ScheduledSearch)
-        .filter(ScheduledSearch.enabled.is_(True))
-        .order_by(ScheduledSearch.last_run_at.desc().nullslast())
-        .first()
-    )
-    if not schedule:
-        logger.warning("rematch: no enabled schedule; scoring the stored resume row as-is")
-        return None
-    library = RESUME_LIBRARY_DIR.resolve()
-    path = (library / schedule.resume_filename).resolve()
-    if library not in path.parents or not path.is_file():
-        logger.warning(f"rematch: resume {schedule.resume_filename!r} not found; scoring the stored row as-is")
+    path = scheduled_resume_file(db, RESUME_LIBRARY_DIR)
+    if path is None:
+        logger.warning("rematch: no scheduled resume file; scoring the stored resume row as-is")
         return None
     parsed = ResumeParser().parse_auto(path.read_text(encoding="utf-8"))
     return rubric_profile(parsed)

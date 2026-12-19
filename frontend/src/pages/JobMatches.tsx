@@ -405,6 +405,14 @@ function JobCard({ job, index, onStatusChange }: { job: Job; index: number; onSt
                                             ↺ Reposted{job.repost_count && job.repost_count > 1 ? ` ×${job.repost_count}` : ''}
                                         </span>
                                     )}
+                                    {job.closed_at && (
+                                        <span
+                                            className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-muted text-muted-foreground border border-border"
+                                            title={`Gone from the company's careers board since ${formatDate(job.closed_at)}`}
+                                        >
+                                            Closed
+                                        </span>
+                                    )}
                                 </div>
                             </div>
 

@@ -44,8 +44,8 @@
           ┌──────────────────────────────────────────────────────────────┐
           │                      JOB SCHEDULER                           │
           │  ┌────────────────────────────────────────────────────────┐  │
-          │  │  Telegram JobQueue (python-telegram-bot)               │  │
-          │  │  Schedule: 08:00, 12:00, 16:00, 20:00                  │  │
+          │  │  APScheduler in the web app (webapp_scheduler.py)      │  │
+          │  │  Per-schedule times; target checks 07-23h every 4h│  │
           │  └────────────────────────────────────────────────────────┘  │
           └───────────────────────────┬──────────────────────────────────┘
                                       │
@@ -126,7 +126,9 @@
 | **Bullet Router** | `backend/routers/bullets.py` | Manages saved/liked bullet rewrites |
 | **Scheduler** | `backend/services/webapp_scheduler.py` | Scheduled searches (APScheduler), Telegram alerts, weekly digest |
 | **Telegram Sender** | `src/notifications/telegram_sender.py` | Sends alert messages (no interactive bot) |
-| **API Importer** | `src/importers/brightdata_provider.py` | Fetch jobs from Bright Data |
+| **Target Companies Watch** | `backend/services/target_watch.py` | Reads target companies' careers boards, matches new Product roles, separate Telegram alert, marks closed postings |
+| **Board Readers** | `src/targets/boards.py`, `src/targets/filters.py`, `src/targets/detect.py` | Greenhouse/Ashby/SmartRecruiters/Rippling feeds, Product-role and Canada/remote filters, careers-URL detection |
+| **Shared Job Import** | `src/importers/job_import.py` | Validate, de-duplicate (title+company), insert and enrich jobs for every source |
 | **BrightData Importer** | `src/importers/brightdata_provider.py` | Fetch jobs from Bright Data |
 | **Job Enrichment** | `src/importers/enrichment.py` | Parallel Gemini extraction (domains, summaries, requirements) |
 | **Job Matcher** | `src/matching/engine.py` | Orchestrate matching (dual-mode) |
@@ -375,12 +377,13 @@ The system uses Gemini to rewrite specific resume bullet points to better align 
 - **Storage**: Saved to `liked_bullets` table with context (Original, Rewrite, Company, Role, Date).
 - **Library View**: A dedicated "Saved Bullets" tab in the Resume Library allows reviewing/copying these snippets for future use.
 
-## Telegram Commands
+## Telegram Alerts
 
-| Command | Action |
-|---------|--------|
-| `/start`, `/help` | Basic bot interaction |
-| `/search [kw]` | Trigger manual search |
-| `/matches` | View recent top matches |
-| `/status`, `/config` | View system status/config |
-| `/mute`, `/schedule` | Manage notifications |
+There is no interactive bot; everything is sent by `src/notifications/telegram_sender.py` in HTML parse mode.
+
+| Alert | Sent by | When |
+|-------|---------|------|
+| Scheduled-run results | `webapp_scheduler.py` | After each scheduled search, one line per top match |
+| Weekly roles digest | `weekly_digest.py` | Mondays 08:00 America/Toronto |
+| Score canary | `webapp_scheduler.py` | Weekly, when scores drift |
+| Target companies | `target_watch.py` | After a target check that finds new Product roles scoring ≥ 50, or a board failing 3 reads in a row |

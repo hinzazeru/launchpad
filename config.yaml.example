@@ -128,6 +128,22 @@ notifications:
     max_rows: 10
     send_time: "08:00"   # America/Toronto, Mondays, before the 09:30 search
 
+# Target companies: watch chosen companies' own careers boards (Greenhouse,
+# Ashby, SmartRecruiters, Rippling) for new Product roles in Canada or remote,
+# and send a separate Telegram alert. Companies are managed on the Target
+# Companies page. Board reads are free; "brightdata" targets cost one search
+# each, once a day.
+target_companies:
+  enabled: false
+  # America/Toronto. Bright Data targets are searched only at the first time.
+  check_times: ["07:00", "11:00", "15:00", "19:00", "23:00"]
+  # Rubric score (0-100) a role needs to alert. Lower than the scheduled-run
+  # bar: a weaker fit at a target company is still worth seeing.
+  alert_min_score: 50
+  # A company's first check records what's already open without alerting,
+  # except postings the board dates on or after this day.
+  start_date: "2026-12-18"
+
 # Product Management Skills Dictionary
 # These skills are used to parse resumes and match jobs
 pm_skills:

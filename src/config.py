@@ -36,6 +36,10 @@ ENV_OVERRIDES: Dict[str, str] = {
     "notifications.weekly_digest.min_score": "WEEKLY_DIGEST_MIN_SCORE",
     "notifications.weekly_digest.max_rows": "WEEKLY_DIGEST_MAX_ROWS",
     "notifications.weekly_digest.send_time": "WEEKLY_DIGEST_SEND_TIME",
+    "target_companies.enabled": "TARGET_COMPANIES_ENABLED",
+    "target_companies.check_times": "TARGET_COMPANIES_CHECK_TIMES",
+    "target_companies.alert_min_score": "TARGET_COMPANIES_ALERT_MIN_SCORE",
+    "target_companies.start_date": "TARGET_COMPANIES_START_DATE",
     "scheduling.enabled": "SCHEDULING_ENABLED",
     "admin.token": "ADMIN_TOKEN",
     # Web app login. backend/auth.py reads these raw from the environment, since

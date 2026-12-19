@@ -1,0 +1,43 @@
+{
+ "offset": 0,
+ "limit": 2,
+ "totalFound": 3,
+ "content": [
+  {
+   "id": "744000167797168",
+   "name": "Automation Senior Analyst",
+   "releasedDate": "2026-12-18T02:15:06.667Z",
+   "location": {
+    "city": "Singapore",
+    "country": "sg",
+    "address": "#07-01, 2 Tanjong Katong Road, Paya Lebar Quarter, Tower 3",
+    "postalCode": "437161",
+    "remote": false,
+    "hybrid": false,
+    "fullLocation": "Singapore, , Singapore"
+   },
+   "company": {
+    "identifier": "Wise",
+    "name": "Wise"
+   }
+  },
+  {
+   "id": "744000167704050",
+   "name": "Product Compliance Senior Manager - Global Safeguarding",
+   "releasedDate": "2026-12-17T15:37:52.664Z",
+   "location": {
+    "city": "London",
+    "country": "gb",
+    "address": "Worship Square, 65 Clifton Street",
+    "postalCode": "EC2A 4JE",
+    "remote": false,
+    "hybrid": true,
+    "fullLocation": "London, , United Kingdom"
+   },
+   "company": {
+    "identifier": "Wise",
+    "name": "Wise"
+   }
+  }
+ ]
+}

@@ -75,6 +75,8 @@ export interface Job {
   repost_count?: number;
   /** Present when the match was scored by the matching rubric. */
   rubric?: JobRubric | null;
+  /** Set when the posting has left a target company's careers board. */
+  closed_at?: string | null;
 }
 
 export interface JobListResponse {
@@ -335,6 +337,71 @@ export interface PaginatedLikedBulletsResponse {
 }
 
 // Search types
+
+// Target companies
+
+export type TargetSource = 'greenhouse' | 'ashby' | 'smartrecruiters' | 'rippling' | 'brightdata';
+
+export interface TargetCompany {
+  id: number;
+  name: string;
+  linkedin_name: string | null;
+  source: TargetSource;
+  board: string;
+  careers_url: string | null;
+  enabled: boolean;
+  created_at: string | null;
+  baselined_at: string | null;
+  last_checked_at: string | null;
+  last_status: 'success' | 'error' | null;
+  last_error: string | null;
+  consecutive_failures: number;
+  total_jobs: number | null;
+  open_product_roles: number;
+}
+
+export interface TargetCreateParams {
+  name: string;
+  source: TargetSource;
+  board: string;
+  linkedin_name?: string | null;
+  careers_url?: string | null;
+}
+
+export interface TargetDetectResult {
+  source: TargetSource | null;
+  board: string | null;
+  note: string | null;
+  total_jobs: number | null;
+  product_roles: number;
+  wanted_roles: number;
+  sample: { title: string; location: string; wanted: boolean }[];
+  sample_titles: string[];
+  error: string | null;
+}
+
+export interface TargetWatchSettings {
+  enabled: boolean;
+  check_times: string[];
+  alert_min_score: number;
+}
+
+export type TargetPostingStatus =
+  | 'baseline' | 'filtered' | 'new' | 'known' | 'below_bar' | 'matched' | 'alerted' | 'error';
+
+export interface TargetPosting {
+  id: number;
+  title: string;
+  location: string | null;
+  url: string | null;
+  status: TargetPostingStatus;
+  filter_reason: string | null;
+  match_score: number | null;
+  job_posting_id: number | null;
+  first_seen_at: string | null;
+  published_at: string | null;
+  closed_at: string | null;
+}
 
 export type SearchStage =
   | 'initializing'
@@ -1382,6 +1449,50 @@ class ApiClient {
       });
     }
   }
+  // Target companies endpoints
+
+  async getTargetSettings(): Promise<TargetWatchSettings> {
+    return this.fetch<TargetWatchSettings>('/targets/settings');
+  }
+
+  async getTargets(): Promise<TargetCompany[]> {
+    return this.fetch<TargetCompany[]>('/targets');
+  }
+
+  async detectTarget(url: string): Promise<TargetDetectResult> {
+    return this.fetch<TargetDetectResult>('/targets/detect', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    });
+  }
+
+  async createTarget(params: TargetCreateParams): Promise<TargetCompany> {
+    return this.fetch<TargetCompany>('/targets', {
+      method: 'POST',
+      body: JSON.stringify(params),
+    });
+  }
+
+  async updateTarget(id: number, params: { name?: string; linkedin_name?: string; enabled?: boolean }): Promise<TargetCompany> {
+    return this.fetch<TargetCompany>(`/targets/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(params),
+    });
+  }
+
+  async deleteTarget(id: number): Promise<void> {
+    await this.fetch<void>(`/targets/${id}`, { method: 'DELETE' });
+  }
+
+  async getTargetPostings(id: number): Promise<TargetPosting[]> {
+    return this.fetch<TargetPosting[]>(`/targets/${id}/postings`);
+  }
+
+  async checkTargetsNow(includeBrightdata = false): Promise<{ status: string }> {
+    return this.fetch<{ status: string }>(`/targets/check-now?include_brightdata=${includeBrightdata}`, {
+      method: 'POST',
+    });
+  }
 }
 
 
@@ -2028,5 +2139,80 @@ export function useScheduleHistory(scheduleId: number | null, limit: number = 5)
     queryFn: () => (scheduleId ? api.getScheduleHistory(scheduleId, limit) : Promise.resolve(null)),
     enabled: scheduleId !== null,
     staleTime: 60 * 1000, // 60 seconds
+  });
+}
+
+
+// Target companies hooks
+
+export function useTargets() {
+  return useQuery({
+    queryKey: ['targets'],
+    queryFn: () => api.getTargets(),
+    staleTime: 30 * 1000,
+  });
+}
+
+export function useTargetSettings() {
+  return useQuery({
+    queryKey: ['target-settings'],
+    queryFn: () => api.getTargetSettings(),
+    staleTime: 5 * 60 * 1000,
+  });
+}
+
+export function useTargetPostings(id: number | null) {
+  return useQuery({
+    queryKey: ['target-postings', id],
+    queryFn: () => api.getTargetPostings(id as number),
+    enabled: id !== null,
+  });
+}
+
+export function useDetectTarget() {
+  return useMutation({
+    mutationFn: (url: string) => api.detectTarget(url),
+  });
+}
+
+export function useCreateTarget() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (params: TargetCreateParams) => api.createTarget(params),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['targets'] }),
+  });
+}
+
+export function useUpdateTarget() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, params }: { id: number; params: { name?: string; linkedin_name?: string; enabled?: boolean } }) =>
+      api.updateTarget(id, params),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['targets'] }),
+  });
+}
+
+export function useDeleteTarget() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => api.deleteTarget(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['targets'] }),
+  });
+}
+
+export function useCheckTargetsNow() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (includeBrightdata: boolean = false) => api.checkTargetsNow(includeBrightdata),
+    onSuccess: () => {
+      // The check runs in the background: refresh once the boards are read, and
+      // again after matching, which can take a minute or two
+      const refresh = () => {
+        queryClient.invalidateQueries({ queryKey: ['targets'] });
+        queryClient.invalidateQueries({ queryKey: ['target-postings'] });
+      };
+      setTimeout(refresh, 20000);
+      setTimeout(refresh, 120000);
+    },
   });
 }

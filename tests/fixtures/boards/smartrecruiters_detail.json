@@ -1,0 +1,35 @@
+{
+ "id": "744000167797168",
+ "name": "Automation Senior Analyst",
+ "releasedDate": "2026-12-18T02:15:06.667Z",
+ "location": {
+  "city": "Singapore",
+  "country": "sg",
+  "address": "#07-01, 2 Tanjong Katong Road, Paya Lebar Quarter, Tower 3",
+  "postalCode": "437161",
+  "remote": false,
+  "hybrid": false,
+  "fullLocation": "Singapore, , Singapore"
+ },
+ "postingUrl": "https://jobs.smartrecruiters.com/Wise/744000167797168-automation-senior-analyst",
+ "jobAd": {
+  "sections": {
+   "companyDescription": {
+    "title": "Company Description",
+    "text": "<p>Wise is a global technology company, building the best way to move and manage the world\u2019s money.\nMin fees. Max ease. Full speed.Whether people and businesses are sending money to another country, spending abroad, or making and receiving international payments, Wise is on a mission to make their live</p>"
+   },
+   "jobDescription": {
+    "title": "Job Description",
+    "text": "<p>We are looking for an Automation Senior Analyst to join our Spend Automation team in Singapore. This is a technical IC role for someone who wants to use LLMs, data and automation rules to improve how Wise handles card disputes at scale.You will help find the highest-impact automation opportunities, </p>"
+   },
+   "qualifications": {
+    "title": "Qualifications",
+    "text": "<p>About YouYou have strong SQL and python skills and can work confidently with complex operational datasets.You are familiar with LLMs and excited by practical AI-assisted automation. You do not need to be a machine learning researcher, but you should understand prompts, structured outputs, failure mo</p>"
+   },
+   "additionalInformation": {
+    "title": "Additional Information",
+    "text": "<p>We\u2019re people without borders \u2014 without judgement or prejudice, too. We want to work with the best people, no matter their background. So if you\u2019re passionate about learning new things and keen to join our mission, you\u2019ll fit right in.Also, qualifications aren\u2019t that important to us. If you\u2019ve got gr</p>"
+   }
+  }
+ }
+}
