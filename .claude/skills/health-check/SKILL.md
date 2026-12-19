@@ -1,3 +1,7 @@
+---
+name: health-check
+description: Check the health and status of the LaunchPad Railway deployment. Hits all key API endpoints (authenticated), verifies the auth gate, and scans logs for errors.
+---
 Check the health and status of the LaunchPad Railway deployment by running
 curl requests against the following endpoints and reporting results in a
 clear summary table.

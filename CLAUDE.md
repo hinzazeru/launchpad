@@ -10,52 +10,6 @@ LaunchPad 💸 is a Python application that automates job discovery by:
 3. **Advanced AI Features**: AI-powered match analysis with strengths/concerns/recommendations, resume bullet rewrites, and persistent AI suggestions
 4. Sending scheduled-run alerts, a weekly digest and canary alerts via Telegram
 
-## Architecture Quick Reference
-
-```
-src/
-├── notifications/
-│   ├── telegram_sender.py   # Sends Telegram alerts (HTML parse mode); no interactive bot
-│   └── weekly_digest.py     # Weekly roles digest
-├── matching/
-│   ├── engine.py            # Main matching orchestrator (Gemini-only; raises GeminiUnavailableError)
-│   ├── gemini_matcher.py    # AI-powered matching with Gemini LLM
-│   ├── requirements.py      # StructuredRequirements & GeminiMatchResult dataclasses
-│   └── skill_extractor.py   # Extracts skills from job descriptions (used by importers)
-├── database/
-│   ├── models.py            # SQLAlchemy models (Resume, JobPosting, MatchResult, LikedBullet, PerfLogs)
-│   ├── crud.py              # Database operations
-│   └── db.py                # Database connection
-├── services/
-│   └── performance_logger.py # Metric tracking for backend operations
-backend/
-├── auth.py                  # Single-user login: session tokens, auth mode, gated paths
-├── routers/
-│   ├── auth.py              # /api/auth/login, /session, /logout
-│   ├── bullets.py           # Saved AI bullets management
-│   ├── analysis.py          # AI Analysis endpoints
-│   ├── analytics.py         # Performance summaries
-└── ...
-├── importers/
-│   ├── brightdata_provider.py # Fetches jobs from Bright Data
-│   └── enrichment.py        # Parallel Gemini extraction (domains, summaries, requirements)
-├── integrations/
-│   └── gemini_client.py     # Gemini AI client (google-genai)
-└── config.py                # YAML + env var config loader (ENV_OVERRIDES)
-
-Dockerfile                   # Multi-stage build (Node frontend + Python backend; no ML/PyTorch deps)
-railway.json                 # Railway deployment config (Dockerfile builder, healthcheck)
-.dockerignore                # Excludes dev files but keeps frontend source for in-Docker build
-
-frontend/src/
-├── stores/searchStore.ts    # Zustand global state for job search
-├── components/
-│   ├── SearchStatusIndicator.tsx # Floating search progress indicator
-│   └── analytics/           # Charts and performance tabs
-├── pages/GetJobs.tsx        # Job search page (uses searchStore)
-└── services/api.ts          # API client with React Query hooks
-```
-
 ## Key Design Decisions
 
 1. **Scheduling lives in the web app**: `backend/services/webapp_scheduler.py` runs scheduled searches, the weekly digest and the canary on APScheduler inside the FastAPI process, and sends alerts through `src/notifications/telegram_sender.py`. There is no interactive Telegram bot: the old bot (`src/bot/`, `JobScheduler`), Google Sheets export, email notifications and the legacy Gemini reranker/score blending were deleted on 2026-12-17 (none ran in production). They're recoverable from git history (last present at `3f34051`).
@@ -94,11 +48,7 @@ frontend/src/
 15. **Parallel Gemini Enrichment**: During job import, Gemini extraction (domains, summaries, requirements) runs concurrently across jobs using `ThreadPoolExecutor(max_workers=5)` via `src/importers/enrichment.py`. The existing `GeminiRateLimiter` (thread-safe `threading.Lock`) throttles calls to stay within Gemini rate limits. The Bright Data provider uses this helper.
     - **3 separate calls per job (intentional)**: Domain extraction, summarization, and requirements extraction are kept as 3 individual Gemini calls rather than 1 combined call. Combining them into a single prompt was tested and significantly reduced extraction accuracy — focused single-task prompts produce better results. Do not attempt to merge these into one call to save API quota.
 
-16. **Greenhouse Provider Was Removed**: A Greenhouse job-board provider was built and measured on 2026-09-19 (59% overlap with Bright Data, 2 net-new Canadian PM roles/week against a go threshold of 10), shelved, then deleted on 2026-12-16. Bright Data is the only job source. If a second source is ever needed, the provider, company-name canonicalizer and yield spike are recoverable from git history (last present at `60cf891`) — re-measure before reviving.
-    - **Re-measured 2026-12-16, broader than Greenhouse**: tolara-atlas (github.com/GabeTHEGeek/tolara-atlas, reads ~1,600 US-focused companies' Greenhouse/Ashby/Lever/Workday/etc. boards daily) was compared against the full production `job_postings` history over 28 days: **5.5 net-new senior+ Canadian PM roles/week** (9.8/week at all levels), still under the threshold of 10. 18 of the 22 senior+ misses were at companies Bright Data already covers, so the gap is mostly how many results each run fetches, not which companies are covered.
-    - **Compare against `job_postings`, never match results**: a first estimate against matches alone gave ~13.5/week, inflated because many fetched postings never reach matching.
-    - **Follow-up experiment**: every scheduled run was hitting its `max_results` cap (28–30 of 30), so SPM - Canada Only and PPM - Remote were raised 30 → 100 the same day. Re-run the comparison around 2026-12-30 (script and steps are local-only in `tasks/netnew/`); if the known-company misses don't shrink, LinkedIn doesn't list those roles and a job-board reader is the only way to get them.
-    - tolara-atlas has **no license**: borrow ideas and its public ATS endpoints, never its code.
+16. **Bright Data is the only job source**: a Greenhouse provider was built, measured and deleted (last present at `60cf891`), and a broader ATS comparison was still below the go threshold. Before adding or evaluating any job source, load the `job-sources` skill for the measurements and rules.
 
 17. **Railway Deployment**: The app is deployed on Railway at `https://YOUR_APP.up.railway.app`. Uses a multi-stage Dockerfile (Node frontend build + Python deps; no ML/PyTorch). PostgreSQL replaces SQLite in production. Railway sets `PORT` dynamically; the Dockerfile CMD uses `${PORT:-8000}`.
 
@@ -117,6 +67,7 @@ frontend/src/
     - **Model (`matching.rubric.model`, env `MATCHING_RUBRIC_MODEL`):** production runs **gemini-3.1-flash-lite** with alert 0.75 and digest 60 (since 2026-12-17). On the 120 ratings it ranked as well as gemini-3-flash-preview (0.85 vs 0.84) at about a quarter of the cost (no thinking tokens), but its totals run lower, so its threshold is 75, not 80. **Thresholds belong to a model:** never change the model without re-running `scripts/eval_rubric.py --model X` and `--compare`. A rubric model other than the matching model adds a short hash to the engine version (`1.0.0+rubric-2.ab12`; the columns are VARCHAR(20)).
     - **Profile:** every caller builds the candidate with `rubric_profile(parsed)`, the same function the offline evaluation uses.
 
+
 ## Common Tasks
 
 ### Modifying Match Algorithm
@@ -130,21 +81,7 @@ Matching is Gemini-only. With the rubric on (decision #19), edit `src/matching/r
 
 ### Skill Relationships
 
-Related skills receive partial credit (default 0.7x) during matching. Edit `data/skill_relationships.json` to add/modify relationships:
-
-```json
-{
-  "config": {
-    "related_skill_weight": 0.7
-  },
-  "relationships": {
-    "technical": {
-      "python": ["data science", "machine learning", "automation"],
-      "sql": ["data analysis", "database", "analytics"]
-    }
-  }
-}
-```
+Related skills get 0.7× partial credit during matching; edit `data/skill_relationships.json`.
 
 ### Adding New Configuration Options
 
@@ -152,24 +89,6 @@ Related skills receive partial credit (default 0.7x) during matching. Edit `data
 2. Access via `self.config.get("section.key", default_value)` using `src/config.py`
 3. For cloud-deployable secrets, add an entry to `ENV_OVERRIDES` in `src/config.py`
 4. Set the env var on Railway: `railway variable set KEY=value --service launchpad`
-
-## Important Patterns
-
-### Database Sessions
-
-Always use context manager or try/finally:
-```python
-session = SessionLocal()
-try:
-    # database operations
-finally:
-    session.close()
-```
-
-## Testing
-
-- Unit tests: `tests/` directory
-- Demo scripts: `scripts/run_matching_demo.py`, `scripts/quick_match_demo.py`
 
 ## Files to Update Together
 
@@ -199,8 +118,6 @@ When modifying features, these files often need synchronized updates:
   - Guides: `docs/RAILWAY_DEPLOYMENT.md`, `ideas/railway_deployment.md`
 
 ### Dockerfile Notes
-- 3-stage build: Node frontend → Python deps (no ML/PyTorch) → slim production image
-- `.dockerignore` keeps frontend source for in-Docker build (unlike pre-built approach)
 - Single Gunicorn worker to stay within Railway memory limits
 - `PRODUCTION=true` env var enables serving React build from `/frontend/dist/`
 
@@ -208,17 +125,3 @@ When modifying features, these files often need synchronized updates:
 
 1. Resume parsing only supports plain text (.txt) and markdown (.md)
 2. Bright Data API has rate limits and costs per call
-
-## Dependencies
-
-Key packages and why they're used:
-- `APScheduler`: Scheduled searches, weekly digest and canary (`webapp_scheduler.py`)
-- `google-genai`: Google Gemini AI SDK (all matching + bullet scoring)
-- `SQLAlchemy`: Database ORM
-- `requests`: LinkedIn job data via the Bright Data API
-
-**Frontend:**
-- `zustand`: Lightweight global state management (search persistence)
-- `@tanstack/react-query`: Server state caching and API calls
-- `framer-motion`: Animations (SearchStatusIndicator, page transitions)
-- `recharts`: Data visualization for Analytics/Performance charts
