@@ -277,10 +277,12 @@ async def health_check():
     """Detailed health check with service status."""
     from sqlalchemy import text
     from fastapi.responses import JSONResponse
-    from src.targeting.bullet_rewriter import BulletRewriter
+    from backend.routers.analysis import get_rewriter
     from src.database.db import SessionLocal
 
-    rewriter = BulletRewriter()
+    # The Docker HEALTHCHECK calls this every 30 s: reuse the process-wide
+    # rewriter rather than building a Gemini client per call.
+    rewriter = get_rewriter()
 
     # Actually probe the database connection
     db_status = "connected"
