@@ -98,7 +98,7 @@ railway variable list --kv --service launchpad
 
 | Issue | Solution |
 |-------|----------|
-| Healthcheck fails | Check runtime logs — likely a missing module or OOM. Increase `healthcheckTimeout` in `railway.json` |
+| Healthcheck fails | Check runtime logs — likely a missing module or OOM. Increase `healthcheckTimeout` in `.railway/railway.ts`, then `railway config plan` and `railway config apply` |
 | `ModuleNotFoundError` | Add missing package to `requirements.txt` and redeploy |
 | OOM / container killed | Reduce workers (currently 1); matching is Gemini-only so no large ML model is loaded |
 | Frontend not served | Ensure `PRODUCTION=true` is set and `frontend/dist/` exists in image |

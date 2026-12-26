@@ -106,7 +106,7 @@ When modifying features, these files often need synchronized updates:
 |--------|-----------------|
 | Telegram alert format | `webapp_scheduler.py` (`format_top_match`), `weekly_digest.py`, `telegram_sender.py` |
 | New config option | `config.yaml.example`, `config.py` (+ `ENV_OVERRIDES`), relevant docs |
-| Deployment config | `Dockerfile`, `railway.json`, `.dockerignore`, `docs/RAILWAY_DEPLOYMENT.md` |
+| Deployment config | `Dockerfile`, `.railway/railway.ts`, `.dockerignore`, `docs/RAILWAY_DEPLOYMENT.md` |
 | AI matching algorithm | `gemini_matcher.py`, `requirements.py`, `engine.py`, `ARCHITECTURE.md` |
 | Matching rubric | `rubric.py`, `rubric_prompt.py` (+ `RUBRIC_PROMPT_VERSION`), `data/match_preferences.json`, `tests/test_rubric.py`, re-run `scripts/eval_rubric.py` |
 | AI match insights UI | `api.ts` (types), `JobMatches.tsx`, `Dashboard.tsx` |
@@ -129,6 +129,13 @@ When modifying features, these files often need synchronized updates:
 ### Database Backups
 - The Hobby plan has no Railway backups (schedules and manual backups are Pro only), so the backup is a local `pg_dump`: `scripts/backup_db.sh` (SSH tunnel, `postgresql@17` client, row counts checked) writes to `~/Backups/launchpad/`. Run it outside the weekday run times.
 - **Monthly reminder:** at the start of a session, check the newest file in `~/Backups/launchpad/`. If it is older than 30 days (or missing), remind the user to run `scripts/backup_db.sh` before anything else. Also run it before risky production DB work (migrations, bulk rematches, deletes).
+
+### Service Config (Infrastructure as Code)
+- `.railway/railway.ts` declares the `launchpad` service (Dockerfile build, `/api/health` healthcheck, 120 s timeout). It replaced `railway.json` on 2026-12-25 (Config as Code stops being read on 2027-01-01). Postgres isn't in it.
+- Changes don't apply on push: edit the file, then `railway config plan` and `railway config apply`. The SDK is the root `package.json` devDependency `railway` (`npm install` first).
+- Variables are unmanaged (`variables: { managed: false }`): secrets stay on Railway, never in the file.
+- IaC has no restart-policy field, so the service uses Railway's default (on failure, 10 retries; `railway.json` had 3).
+- `.railway/.cac-migration.json` is the local undo snapshot for the cutover (`railway config migrate undo`), not committed.
 
 ### Dockerfile Notes
 - Single Gunicorn worker to stay within Railway memory limits

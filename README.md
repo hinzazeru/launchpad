@@ -148,7 +148,7 @@ docs/             Architecture and deployment guides
 scripts/          One-off analysis and backfill scripts
 config.yaml.example  Configuration template
 Dockerfile        Multi-stage production build
-railway.json      Railway deployment config
+.railway/railway.ts  Railway service config (IaC)
 ```
 
 ---

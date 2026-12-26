@@ -102,3 +102,7 @@ resume_*.pdf
 
 # Generated output files
 output/
+
+# Railway IaC SDK (root package.json, for .railway/railway.ts)
+node_modules/
+.railway/.cac-migration.json
