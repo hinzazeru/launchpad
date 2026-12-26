@@ -126,6 +126,10 @@ When modifying features, these files often need synchronized updates:
   - Logs: `railway logs --service launchpad`
   - Guides: `docs/RAILWAY_DEPLOYMENT.md`, `ideas/railway_deployment.md`
 
+### Database Backups
+- The Hobby plan has no Railway backups (schedules and manual backups are Pro only), so the backup is a local `pg_dump`: `scripts/backup_db.sh` (SSH tunnel, `postgresql@17` client, row counts checked) writes to `~/Backups/launchpad/`. Run it outside the weekday run times.
+- **Monthly reminder:** at the start of a session, check the newest file in `~/Backups/launchpad/`. If it is older than 30 days (or missing), remind the user to run `scripts/backup_db.sh` before anything else. Also run it before risky production DB work (migrations, bulk rematches, deletes).
+
 ### Dockerfile Notes
 - Single Gunicorn worker to stay within Railway memory limits
 - `PRODUCTION=true` env var enables serving React build from `/frontend/dist/`
