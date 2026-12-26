@@ -34,6 +34,26 @@ status codes and summary fields, never response bodies from authenticated
 endpoints (they contain resume text and match data).
 Parse and pretty-print the /api/health JSON so the database and gemini
 status are clearly visible.
-Then check Railway logs for any recent ERROR or WARNING entries:
-  railway logs --service launchpad 2>&1 | grep -E "(ERROR|WARNING|exception)" | tail -10
-Flag any non-200 responses (other than the expected 401s) or log errors prominently.
+Then check the last 24 hours of Railway logs for ERROR/WARNING entries, grouped
+so repeats show as counts:
+
+  railway o11y query 'logs{service=launchpad ("ERROR" OR "WARNING" OR "Traceback")}' \
+    --since 24h --limit 500 --columns timestamp,message 2>&1 \
+    | grep -E "\[(ERROR|WARNING|CRITICAL)\]|Traceback|exception" \
+    | sed -E 's/^[0-9-]+ [0-9:.]+ +[0-9-]+ [0-9:,]+ //' | cut -c1-110 \
+    | sort | uniq -c | sort -rn | head -15
+
+Why `o11y` and not `railway logs`: `railway logs` (even with `--since`) only
+reads the current deployment, so right after a redeploy it misses everything
+before it. `o11y` spans deployments. Its text search ignores case ("ERROR"
+also matches an `error` key in a payload), hence the second grep on the
+bracketed level. Railway's `level` field isn't usable here: gunicorn's `[INFO]`
+lines are tagged error. Logs are kept 7 days on this plan, so `--since` can't
+reach further back. For one moment, use `--since <ISO> --until <ISO>`.
+
+Known noise, report as a count only: `google_genai.types: ... non-text parts
+in the response: ['thought_signature']` (hundreds a day, harmless) and
+`brightdata_provider: No URL found for job 'unknown'` (error records in a
+Bright Data result, skipped on import).
+
+Flag any non-200 responses (other than the expected 401s) or other log errors prominently.
