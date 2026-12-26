@@ -116,7 +116,18 @@ def test_company_list_matches_whole_leading_words_only():
     ("San Francisco Bay Area", "US", None, False),
     ("Los Angeles Metropolitan Area", "US", None, False),
     ("Toronto, ON", "Canada", "Ontario", False),
-    ("London, England, United Kingdom", None, None, False),
+    ("Miami-Fort Lauderdale Area", "US", None, False),
+    ("Greater Minneapolis-St. Paul Area", "US", None, False),
+    ("Austin, Texas Metropolitan Area", "US", None, False),
+    ("Albuquerque, New Mexico", "US", None, False),
+    ("Greater Vancouver Metropolitan Area", "Canada", "British Columbia", False),
+    ("Greater Montreal Metropolitan Area", "Canada", "Quebec", False),
+    ("London, England, United Kingdom", "Other", None, False),
+    ("Mexico City, Mexico", "Other", None, False),
+    ("Garza García, Nuevo León, Mexico", "Other", None, False),
+    ("Mexico", "Other", None, False),
+    ("Dominican Republic", "Other", None, False),
+    ("Remote", None, None, False),
     ("", None, None, False),
 ])
 def test_parse_location(text, country, region, country_only):
@@ -132,9 +143,20 @@ def test_location_points():
     assert score({"work_arrangement": "remote"}, location="Denver, CO").anchors["location"] == "acceptable"
 
 
-def test_location_gate_ignores_non_us():
+def test_location_gate_ignores_canada_and_unknown():
     assert not location_gate(Place("Canada", "Alberta"), "onsite")
     assert not location_gate(Place(None), "onsite")
+
+
+@pytest.mark.parametrize("arrangement", ["remote", "hybrid", "onsite", "unclear"])
+def test_location_gate_excludes_outside_north_america(arrangement):
+    assert location_gate(Place("Other"), arrangement)
+
+
+def test_us_metro_without_state_is_gated():
+    # Toast, hybrid in Miami, scored 82 and alerted before the metro was known.
+    assert "location" in score({"work_arrangement": "hybrid"}, location="Miami-Fort Lauderdale Area").gates
+    assert "location" in score({"work_arrangement": "unclear"}, location="Mexico City, Mexico").gates
 
 
 # --- pay -------------------------------------------------------------------------------------

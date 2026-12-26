@@ -13,7 +13,7 @@
   "french_required": "unmet",
   "contract_roles": "exclude",
   "location": {
-    "_comment": "Never US on-site; US hybrid counts as on-site. Remote is fine, US remote included.",
+    "_comment": "Never US on-site; US hybrid counts as on-site. Remote is fine, US remote included. Never outside North America, remote or not.",
     "preferred_regions": ["Ontario"],
     "home_country": "Canada",
     "excluded": "us_onsite"

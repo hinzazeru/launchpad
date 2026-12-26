@@ -9,7 +9,8 @@ offline against the user's ratings without another Gemini call.
 Two scores, because the user rates two things:
 - `role_score`: the role alone, as if its location worked. Judged against the
   role rating. Contract roles are gated here: the user skips them as roles.
-- `total`: the role plus location, with the "never US on-site" gate. Judged
+- `total`: the role plus location, with the "never US on-site, never outside
+  North America" gate. Judged
   against "would apply", and what alerts are driven by.
 """
 
@@ -88,7 +89,33 @@ _US_STATE_NAMES = {
 # Metro names LinkedIn uses without a state ("San Francisco Bay Area").
 _US_METROS = ("san francisco bay area", "los angeles metropolitan", "new york city metropolitan",
               "greater seattle", "greater boston", "greater chicago", "dallas-fort worth",
-              "washington dc-baltimore", "atlanta metropolitan", "denver metropolitan")
+              "washington dc-baltimore", "atlanta metropolitan", "denver metropolitan",
+              "miami-fort lauderdale", "minneapolis-st. paul", "greater philadelphia",
+              "greater houston", "greater phoenix", "austin, texas metropolitan", "greater san diego",
+              "portland, oregon metropolitan", "greater detroit", "greater pittsburgh",
+              "raleigh-durham", "nashville metropolitan", "charlotte metro", "salt lake city metropolitan",
+              "kansas city metropolitan", "greater st. louis", "tampa bay", "greater orlando",
+              "columbus, ohio metropolitan", "greater cleveland", "cincinnati metropolitan",
+              "indianapolis metropolitan", "sacramento metropolitan", "las vegas metropolitan",
+              "baltimore metropolitan", "new york metropolitan")
+# And the Canadian ones, which don't say "Canada" either.
+_CA_METROS = {"greater toronto": "Ontario", "greater ottawa": "Ontario", "greater montreal": "Quebec",
+              "greater quebec": "Quebec", "greater vancouver": "British Columbia",
+              "greater victoria": "British Columbia", "greater calgary": "Alberta",
+              "greater edmonton": "Alberta", "greater winnipeg": "Manitoba", "greater halifax": "Nova Scotia"}
+# Countries outside North America, matched as a whole comma-separated part
+# ("Mexico City, Mexico", "Dominican Republic"). Georgia is left out: it's a state too.
+_OTHER_COUNTRIES = {
+    "mexico", "brazil", "argentina", "colombia", "chile", "peru", "uruguay", "costa rica",
+    "guatemala", "dominican republic", "united kingdom", "uk", "england", "scotland", "wales",
+    "ireland", "germany", "france", "spain", "portugal", "netherlands", "belgium", "switzerland",
+    "austria", "italy", "poland", "sweden", "norway", "denmark", "finland", "czechia",
+    "czech republic", "romania", "bulgaria", "hungary", "greece", "serbia", "croatia", "ukraine",
+    "estonia", "latvia", "lithuania", "turkey", "türkiye", "israel", "united arab emirates",
+    "saudi arabia", "egypt", "nigeria", "kenya", "south africa", "india", "pakistan", "singapore",
+    "philippines", "vietnam", "indonesia", "malaysia", "thailand", "japan", "south korea",
+    "taiwan", "hong kong", "china", "australia", "new zealand",
+}
 _CA_PROVINCES = {
     "ontario": "Ontario", "quebec": "Quebec", "québec": "Quebec", "british columbia": "British Columbia",
     "alberta": "Alberta", "manitoba": "Manitoba", "saskatchewan": "Saskatchewan",
@@ -102,7 +129,7 @@ _CA_ABBR = {"ON": "Ontario", "QC": "Quebec", "BC": "British Columbia", "AB": "Al
 
 @dataclass
 class Place:
-    country: Optional[str]  # "US", "Canada", or None when the string doesn't say
+    country: Optional[str]  # "US", "Canada", "Other" (outside North America), or None when the string doesn't say
     region: Optional[str] = None  # province, for Canada
     country_only: bool = False  # "United States" / "Canada" with no city: often remote
 
@@ -119,6 +146,9 @@ def parse_location(location: Optional[str]) -> Place:
     for key, name in _CA_PROVINCES.items():
         if key in low:
             return Place("Canada", name)
+    for key, name in _CA_METROS.items():
+        if key in low:
+            return Place("Canada", name)
     if low in ("united states", "usa", "us", "remote, united states") or "united states" in low:
         return Place("US", country_only=low in ("united states", "usa", "us"))
     parts = [p.strip() for p in text.split(",")]
@@ -130,15 +160,21 @@ def parse_location(location: Optional[str]) -> Place:
             return Place("Canada", _CA_ABBR[tail])
     if any(p.lower() in _US_STATE_NAMES for p in parts) or any(m in low for m in _US_METROS):
         return Place("US")
+    if any(p.lower() in _OTHER_COUNTRIES for p in parts):
+        return Place("Other")
     return Place(None)
 
 
 def location_gate(place: Place, arrangement: str) -> bool:
-    """True when the job is excluded: US, and not remote.
+    """True when the job is excluded: outside North America, or US and not remote.
 
+    Outside North America is gated even when remote: a "Remote, Mexico" role
+    hires in Mexico (the user rated both Mexico jobs in the 120 as not OK).
     "Unclear" counts as on-site for a US city (most are) but not for a bare
     "United States", which LinkedIn mostly uses for remote roles.
     """
+    if place.country == "Other":
+        return True
     if place.country != "US":
         return False
     if arrangement == "remote":
